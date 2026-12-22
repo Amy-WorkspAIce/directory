@@ -1,0 +1,195 @@
+const PREFIX = "amy.directory.";
+
+function storageGet(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    return;
+  }
+}
+
+export const getApiKey = () => storageGet(`${PREFIX}apiKey`);
+export const setApiKey = (key: string) => storageSet(`${PREFIX}apiKey`, key);
+
+/** The hub's Open button (or Home) signs you in after "#": "amy-id=" a short-lived token naming
+ * you, exchanged here for a session, or "amy-key=" the app's key. Returns an error to show, or "". */
+export async function takeKeyFromUrl(): Promise<string> {
+  const hash = window.location.hash;
+  const id = hash.match(/amy-id=([^&]+)/);
+  const key = hash.match(/amy-key=([^&]+)/);
+  if (!id && !key) return "";
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  if (key) {
+    setApiKey(decodeURIComponent(key[1]));
+    return "";
+  }
+  try {
+    const resp = await fetch("/api/auth/hub", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: decodeURIComponent(id![1]) }),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) return `Couldn't sign you in: ${body.detail ?? resp.statusText}. Open it again from Home.`;
+    setApiKey(body.session);
+    return "";
+  } catch {
+    return "Couldn't sign you in. Open it again from Home.";
+  }
+}
+
+
+export class AuthError extends Error {}
+
+export type Visibility = "private" | "public";
+export type Where = "all" | "mine" | "directory";
+export type Kind = "email" | "phone" | "org" | "address" | "birthday" | "link" | "other";
+
+export type Field = { id?: string; kind: Kind; label: string; value: string; public: boolean };
+
+export type Contact = {
+  id: string;
+  name: string;
+  photo: string;
+  tags: string[];
+  visibility: Visibility;
+  member: string | null;
+  owner_name: string;
+  mine: boolean;
+  can_edit: boolean;
+  you: boolean;
+  notes: string;
+  fields: Field[];
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type Relation = { id: string; type: string; label: string; other: { id: string; name: string } };
+export type ContactDetail = Contact & { relations: Relation[] };
+export type RelationType = { id: string; label: string; reverse: string };
+export type SystemInfo = {
+  version: string;
+  accounts: boolean;
+  me: { username: string; card: string | null } | null;
+  counts: { mine: number; directory: number };
+  relations: RelationType[];
+};
+export type Birthday = { contact: { id: string; name: string; photo: string; mine: boolean }; date: string; in_days: number; age: number | null };
+export type Duplicate = { a: { id: string; name: string }; b: { id: string; name: string }; why: string };
+export type Activity = { id: string; by: string; action: string; summary: string; at: number; undone: boolean };
+export type ImportResult = { created: number; updated: number; problems: string[] };
+export type NewContact = { name: string; fields?: Field[]; notes?: string; tags?: string[]; photo?: string; visibility?: Visibility };
+
+export class Api {
+  constructor(private key: string) {}
+
+  private async raw(path: string, init: RequestInit = {}): Promise<Response> {
+    const json = typeof init.body === "string";
+    const resp = await fetch(path, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${this.key}`,
+        ...(json ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+    if (resp.status === 401) throw new AuthError("You're signed out. Open Directory again from Home.");
+    if (!resp.ok) {
+      let detail: unknown = await resp.text();
+      try {
+        detail = JSON.parse(detail as string).detail ?? detail;
+      } catch {
+        detail = detail || resp.statusText;
+      }
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    return resp;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const resp = await this.raw(path, init);
+    return (resp.status === 204 ? undefined : await resp.json()) as T;
+  }
+
+  private send<T>(path: string, method: string, body?: unknown) {
+    return this.request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  }
+
+  system = () => this.request<SystemInfo>("/api/system");
+  contacts = (where: Where, q = "", tag = "") =>
+    this.request<Contact[]>(`/api/contacts?${new URLSearchParams({ where, q, tag })}`);
+  contact = (id: string) => this.request<ContactDetail>(`/api/contacts/${id}`);
+  create = (c: NewContact) => this.send<Contact>("/api/contacts", "POST", c);
+  update = (id: string, patch: Partial<NewContact>) => this.send<ContactDetail>(`/api/contacts/${id}`, "PATCH", patch);
+  remove = (id: string) => this.send<void>(`/api/contacts/${id}`, "DELETE");
+  copy = (id: string) => this.send<Contact>(`/api/contacts/${id}/copy`, "POST");
+  relate = (from_id: string, to_id: string, type: string) =>
+    this.send<ContactDetail>("/api/relations", "POST", { from_id, to_id, type });
+  unrelate = (id: string) => this.send<void>(`/api/relations/${id}`, "DELETE");
+  tags = () => this.request<{ tag: string; count: number }[]>("/api/tags");
+  birthdays = (days = 60) => this.request<Birthday[]>(`/api/birthdays?days=${days}`);
+  duplicates = () => this.request<Duplicate[]>("/api/duplicates");
+  merge = (merge: string, into: string) => this.send<ContactDetail>("/api/duplicates/merge", "POST", { merge, into });
+  notDuplicate = (a: string, b: string) => this.send<void>("/api/duplicates/dismiss", "POST", { a, b });
+  importText = (format: "vcard" | "csv", text: string, visibility: Visibility) =>
+    this.send<ImportResult>("/api/import", "POST", { format, text, visibility });
+  activity = () => this.request<Activity[]>("/api/activity");
+  undo = (id: string) => this.send<void>(`/api/activity/${id}/undo`, "POST");
+  signOut = () => this.send<void>("/api/auth/sign-out", "POST").catch(() => undefined);
+
+  /** Download a vCard file (one contact, or all of mine) through the signed-in API. */
+  async downloadVcard(path: string, filename: string): Promise<void> {
+    const resp = await this.raw(path);
+    const url = URL.createObjectURL(await resp.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+export const KIND_LABELS: Record<Kind, string> = {
+  email: "Email",
+  phone: "Phone",
+  org: "Organization",
+  address: "Address",
+  birthday: "Birthday",
+  link: "Link",
+  other: "Other",
+};
+
+export const PUBLIC_BY_DEFAULT: Kind[] = ["email", "org", "link"];
+
+export function when(ts: number): string {
+  const d = new Date(ts * 1000);
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (days < 1) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days < 7) return d.toLocaleDateString([], { weekday: "short" });
+  return d.toLocaleDateString();
+}
+
+export function birthdayText(value: string): string {
+  const [y, m, d] = value.startsWith("--") ? ["", value.slice(2, 4), value.slice(5, 7)] : value.split("-");
+  const date = new Date(2000, Number(m) - 1, Number(d));
+  const text = date.toLocaleDateString([], { month: "long", day: "numeric" });
+  return y ? `${text}, ${y}` : text;
+}
+
+export function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+}

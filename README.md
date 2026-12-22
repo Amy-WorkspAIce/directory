@@ -1,0 +1,58 @@
+# Directory
+
+Contacts for [Amy-WorkspAIce](https://github.com/Amy-WorkspAIce): your own address book,
+private to you, and a **Directory** everyone on the install shares. Amy uses both to look
+people up and to keep their details when you tell her them.
+
+## Private by default, public by choice
+
+- **Your contacts are private.** Only you see them, and Amy when she's helping you.
+- **Make a contact public** and it's in the Directory for everyone signed in to the install
+  (not the internet).
+- **Choose what to share, detail by detail.** Each email, phone, address, birthday or link is
+  *Shared* or *Private*. A public contact shows its name, photo, tags and shared details only.
+  Emails, organizations and links start shared; phones, addresses and birthdays start private.
+- **Notes and relationships are always yours**, even on a public contact.
+- **Your own card**: everyone who signs in gets a public card about themselves, with just their
+  username until they fill it in. It can be made private but not deleted.
+- Only the owner changes a contact. Anyone can **Copy to my contacts** to keep their own
+  version of a public one.
+
+## Features (v0.1)
+
+- **Contacts** with a photo, any number of emails, phones, organizations and roles, addresses,
+  a birthday, links and other details, plus tags and notes. Search across all of it.
+- **Directory**: everyone's own card and every public contact, with only what they share.
+- **Relationships** between contacts (manages / reports to, works with, partner, family,
+  friend, assistant, client, introduced by), private to you.
+- **Birthdays** coming up, from your contacts and the Directory.
+- **Duplicates**: contacts sharing a name, email or phone. Merge keeps every detail, tag, note
+  and relationship of both; or mark them as different people.
+- **Import** .vcf (vCard 2.1, 3.0, 4.0, from phones, Google, Outlook and Apple Contacts) and
+  .csv (Google and Outlook exports, or a simple sheet). Someone you already have (same email,
+  or same name) gets the new details instead of a second copy.
+- **Export** one contact or all of yours as vCard.
+- **Activity** with **Undo** for every change, by you or by Amy. An import is one step.
+- **Amy** (through the AI Platform, which the hub connects automatically): `search_contacts`,
+  `search_directory`, `read_contact`, `upcoming_birthdays`, `add_contact`, `update_contact`,
+  `relate_contacts`, `delete_contact`. What she adds is private unless you ask.
+- **Bots** (hub service accounts) get scopes: `directory:read` (only the public Directory),
+  `contacts:read` and `contacts:write` (the contacts of the admin who sponsors the bot).
+- When an account is deleted in the hub, its contacts and card go too.
+
+## Install
+
+From the hub's Admin Dashboard: **Apps → Directory → Install**. It runs on port 8560 with its
+data in `/data`. Open it from Home or the hub, and you're signed in.
+
+## Develop
+
+```
+cd backend && pip install -e ".[dev]" && uvicorn app.main:create_app --factory --port 8560
+cd frontend && npm ci && npm run dev
+```
+
+Checks: `ruff check . && ruff format --check . && python ../scripts/no_comments.py && pytest`
+in `backend/`; `node ../scripts/no-comments.mjs && npm run build` in `frontend/`.
+
+License: AGPL-3.0-or-later.

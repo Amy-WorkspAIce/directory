@@ -1,0 +1,112 @@
+"""Application entrypoint: ``uvicorn app.main:create_app --factory``."""
+
+import json
+import logging
+
+from amy_common.backup import apply_pending_restore, backup_router, sqlite_export
+from amy_common.hub_accounts import HubAccounts
+from amy_common.mcp import McpServer
+from amy_common.people import People
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import __version__, routes, tools
+from app.config import Settings, get_settings
+from app.db import Database
+from app.directory import Directory
+from app.scopes import SCOPES
+from app.security import load_or_create_api_key, require_api_key
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    apply_pending_restore(settings.data_dir)
+    app = FastAPI(title="Directory", version=__version__)
+    app.state.settings = settings
+    app.state.api_key = load_or_create_api_key(settings)
+    app.state.hub_accounts = HubAccounts(
+        settings.data_dir / "service-accounts.db", "Directory", SCOPES
+    )
+    app.state.people = People(
+        settings.data_dir / "accounts.db", settings.hub_secret, "directory", "Directory", "dir_"
+    )
+    identity = app.state.people.identity
+    app.state.directory = Directory(
+        Database(settings.data_dir / "directory.db"),
+        identity.owner,
+        app.state.hub_accounts.sponsor_of,
+    )
+    app.state.mcp = McpServer(
+        "Directory", __version__, tools.INSTRUCTIONS, tools.tools(app.state.directory),
+        scopes=SCOPES,
+    )  # fmt: skip
+
+    app.add_middleware(GZipMiddleware, minimum_size=2048)
+    app.include_router(
+        backup_router(
+            settings.data_dir, "directory", __version__, exporter=_exporter(app.state.directory)
+        )
+    )
+    app.include_router(routes.public)
+    app.include_router(app.state.people.router(on_deleted=app.state.directory.delete_person))
+    app.include_router(routes.router)
+    app.include_router(app.state.hub_accounts.router(require_api_key))
+    app.include_router(routes.mcp)
+    _mount_frontend(app, settings)
+    return app
+
+
+def _exporter(directory: Directory):
+    """The open-format export (``GET /api/export``): every contact, field and relationship."""
+
+    def files():
+        db = directory.db
+        data = {
+            "contacts": db.rows("SELECT * FROM contacts ORDER BY created_at"),
+            "fields": db.rows("SELECT * FROM contact_fields ORDER BY contact_id, position"),
+            "relations": db.rows("SELECT * FROM relations ORDER BY created_at"),
+        }
+        for c in data["contacts"]:
+            c.pop("search", None)
+            c.pop("search_public", None)
+        yield "directory.json", json.dumps(data, indent=2).encode()
+        yield from sqlite_export(db.path)
+
+    return files
+
+
+def _mount_frontend(app: FastAPI, settings: Settings) -> None:
+    """Serve the built React app, falling back to index.html for client-side routes."""
+    static = settings.static_dir
+    index = static / "index.html"
+    if not index.exists():
+        return
+
+    if (static / "assets").is_dir():
+        app.mount("/assets", ImmutableStaticFiles(directory=static / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str) -> FileResponse:
+        if path.split("/", 1)[0] in ("api", "mcp"):
+            raise HTTPException(404, "Not found")
+        candidate = (static / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(static.resolve()):
+            return FileResponse(candidate, headers=NO_CACHE)
+        return FileResponse(index, headers=NO_CACHE)
+
+
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """Vite bundles have content hashes in their names, so they can be cached forever."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response

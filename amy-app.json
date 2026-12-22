@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "id": "directory",
+  "name": "Directory",
+  "description": "Your contacts, private to you, and a Directory everyone on the install shares. Make a contact public, choose which of its details to share, and let Amy look people up and keep their details.",
+  "icon": "https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png",
+  "image": "ghcr.io/amy-workspaice/directory",
+  "port": 8560,
+  "health": "/health",
+  "data": "/data",
+  "key_env": "AMY_API_KEY",
+  "mcp": "/mcp",
+  "provides": {
+    "directory": {
+      "key_env": "AMY_API_KEY"
+    }
+  },
+  "service_accounts": "/api/service-accounts/hub",
+  "scopes": [
+    {
+      "id": "directory:read",
+      "label": "Read the public Directory",
+      "description": "Contacts people made public, and everyone's own card (only their public details)",
+      "write": false,
+      "admin": false
+    },
+    {
+      "id": "contacts:read",
+      "label": "Read contacts",
+      "description": "The sponsor's own contacts, private ones included, and the public Directory",
+      "write": false,
+      "admin": false
+    },
+    {
+      "id": "contacts:write",
+      "label": "Change contacts",
+      "description": "Add, edit, relate, merge, import and delete the sponsor's contacts",
+      "write": true,
+      "admin": false
+    }
+  ],
+  "available": true,
+  "identity_env": "AMY_HUB_SECRET"
+}
