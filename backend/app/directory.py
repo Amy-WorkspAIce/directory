@@ -348,7 +348,10 @@ class Directory:
         return found
 
     def detail(self, contact_id: str) -> dict:
-        c = self.get(contact_id)
+        moved = None
+        if self.db.contact(contact_id) is None:
+            moved = self.merged(contact_id)
+        c = self.get(moved or contact_id)
         out = self.one(c)
         out["relations"] = self.relations_of(c) if out["mine"] else []
         out["member_match"] = (
@@ -356,7 +359,33 @@ class Directory:
             if out["mine"] and not c["member"] and not c.get("linked")
             else None
         )
+        if moved:
+            out["merged_from"] = contact_id
         return out
+
+    def merged(self, contact_id: str) -> str | None:
+        """The contact one of mine was merged into (following later merges too), so apps
+        that kept its id (Brain) find it again."""
+        seen = set()
+        while contact_id not in seen:
+            seen.add(contact_id)
+            row = self.db.one(
+                "SELECT into_id FROM merged_into WHERE old_id = ? AND owner = ?",
+                (contact_id, self.mine()),
+            )
+            if row is None:
+                return None
+            contact_id = row["into_id"]
+            if self.db.contact(contact_id) is not None:
+                return contact_id
+        return None
+
+    def relations(self) -> list[dict]:
+        """All my relationships between contacts, for apps that keep them in step (Brain)."""
+        return self.db.rows(
+            "SELECT id, from_id, to_id, type FROM relations WHERE owner = ? ORDER BY created_at",
+            (self.mine(),),
+        )
 
     def _members(self) -> tuple[list[dict], dict[str, list[dict]]]:
         rows = [
@@ -677,17 +706,18 @@ class Directory:
             "('works_with','partner','sibling','family','friend')))",
             (owner, type_, a["id"], b["id"], b["id"], a["id"], type_),
         )
+        relation_id = exists["id"] if exists else new_id()
         if exists is None:
             before = self.db.snapshot([a["id"]])
             self.db.run(
                 "INSERT INTO relations (id, owner, from_id, to_id, type, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (new_id(), owner, a["id"], b["id"], type_, now()),
+                (relation_id, owner, a["id"], b["id"], type_, now()),
             )
             label = RELATIONS[type_][0]
             self.db.log(
                 owner, self.by(), "relate", f"{a['name']} {label} {b['name']}", [a["id"]], before
             )
-        return self.detail(a["id"])
+        return self.detail(a["id"]) | {"relation_id": relation_id}
 
     def unrelate(self, relation_id: str) -> None:
         r = self.db.one("SELECT * FROM relations WHERE id = ?", (relation_id,))
@@ -811,11 +841,15 @@ class Directory:
                 "(SELECT MIN(rowid) FROM relations GROUP BY owner, from_id, to_id, type)"
             )
             db.execute("DELETE FROM contacts WHERE id = ?", (gone["id"],))
-        self.db.log(
+            db.execute(
+                "INSERT OR REPLACE INTO merged_into (old_id, owner, into_id, at) VALUES (?, ?, ?, ?)",
+                (gone["id"], keep["owner"], keep["id"], now()),
+            )
+        activity_id = self.db.log(
             keep["owner"], self.by(), "merge", f"Merged {gone['name']} into {keep['name']}",
             [gone["id"], keep["id"]], before,
         )  # fmt: skip
-        return self.detail(keep["id"])
+        return self.detail(keep["id"]) | {"activity_id": activity_id}
 
     def import_contacts(self, items: list[dict], visibility: str = "private") -> dict:
         """Add contacts from a file. One that matches a contact of mine (same email, or same

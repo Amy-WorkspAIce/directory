@@ -89,11 +89,20 @@ def test_relationships_merge_and_undo(client):
         headers=kim,
     ).json()
     boss = client.post("/api/contacts", json={"name": "Pat"}, headers=kim).json()
-    client.post(
+    made = client.post(
         "/api/relations",
         json={"from_id": boss["id"], "to_id": b["id"], "type": "manages"},
         headers=kim,
-    )
+    ).json()
+    assert client.get("/api/relations", headers=kim).json() == [
+        {"id": made["relation_id"], "from_id": boss["id"], "to_id": b["id"], "type": "manages"}
+    ]
+    again = client.post(
+        "/api/relations",
+        json={"from_id": boss["id"], "to_id": b["id"], "type": "manages"},
+        headers=kim,
+    ).json()
+    assert again["relation_id"] == made["relation_id"]
     dups = client.get("/api/duplicates", headers=kim).json()
     assert len(dups) == 1 and "sam@example.com" in dups[0]["why"]
     kept = client.post(
@@ -104,11 +113,14 @@ def test_relationships_merge_and_undo(client):
         "555 0199",
     ]
     assert [r["label"] for r in kept["relations"]] == ["reports to"]
-    assert client.get(f"/api/contacts/{b['id']}", headers=kim).status_code == 404
+    moved = client.get(f"/api/contacts/{b['id']}", headers=kim).json()
+    assert moved["id"] == a["id"] and moved["merged_from"] == b["id"]
+    assert client.get("/api/relations", headers=kim).json()[0]["to_id"] == a["id"]
     last = client.get("/api/activity", headers=kim).json()[0]
-    assert last["action"] == "merge"
+    assert last["action"] == "merge" and last["id"] == kept["activity_id"]
     assert client.post(f"/api/activity/{last['id']}/undo", headers=kim).status_code == 204
     back = client.get(f"/api/contacts/{b['id']}", headers=kim).json()
+    assert "merged_from" not in back
     assert back["name"] == "Sam" and [r["label"] for r in back["relations"]] == ["reports to"]
     assert len(client.get(f"/api/contacts/{a['id']}", headers=kim).json()["fields"]) == 4
     client.post("/api/duplicates/dismiss", json={"a": a["id"], "b": b["id"]}, headers=kim)

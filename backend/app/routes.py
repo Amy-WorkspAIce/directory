@@ -245,6 +245,11 @@ class RelationIn(BaseModel):
     type: str = Field(max_length=30)
 
 
+@router.get("/relations")
+async def relations(request: Request) -> list[dict]:
+    return _run(_dir(request).relations)
+
+
 @router.post("/relations", status_code=201)
 async def relate(request: Request, body: RelationIn) -> dict:
     return _run(_dir(request).relate, body.from_id, body.to_id, body.type)

@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS activity (
     undone INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS activity_by_owner ON activity(owner, at);
+CREATE TABLE IF NOT EXISTS merged_into (
+    old_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    into_id TEXT NOT NULL,
+    at REAL NOT NULL
+);
 """
 
 
@@ -194,13 +200,14 @@ class Database:
 
     def log(
         self, owner: str, by: str, action: str, summary: str, ids: list[str], before: dict
-    ) -> None:
+    ) -> str:
+        activity_id = new_id()
         with self.connect() as db:
             _insert(
                 db,
                 "activity",
                 {
-                    "id": new_id(),
+                    "id": activity_id,
                     "owner": owner,
                     "by": by,
                     "action": action,
@@ -216,6 +223,7 @@ class Database:
                 "(SELECT id FROM activity WHERE owner = ? ORDER BY at DESC LIMIT 500)",
                 (owner, owner),
             )
+        return activity_id
 
 
 def _insert(db: sqlite3.Connection, table: str, row: dict) -> None:
