@@ -44,7 +44,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.directory.backfill_thumbs()
     app.state.immich = Immich(settings.data_dir / "immich.db", settings.allow_hosts())
     app.state.mcp = McpServer(
-        "Directory", __version__, tools.INSTRUCTIONS, tools.tools(app.state.directory),
+        "Directory", __version__, tools.INSTRUCTIONS,
+        tools.tools(app.state.directory, app.state.immich),
         scopes=SCOPES,
     )  # fmt: skip
 

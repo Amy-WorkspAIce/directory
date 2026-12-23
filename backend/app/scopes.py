@@ -44,6 +44,7 @@ SCOPES = ScopeMap(
         ("search_*", "contacts:read"),
         ("read_*", "contacts:read"),
         ("upcoming_*", "contacts:read"),
+        ("contact_photos", "contacts:read"),
         ("*", "contacts:write"),
     ],
 )

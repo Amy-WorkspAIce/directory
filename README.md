@@ -37,6 +37,9 @@ people up and to keep their details when you tell her them.
   recognises (it suggests one by name) or to an album: their newest photos show on the contact,
   one click makes one their photo, and a birthday Immich knows can be added. Only you see them;
   Directory uses your own key, which stays on the server and is never shown again.
+  Amy can find someone's newest photos and link a contact to their Immich face by name, and other
+  apps (Brain) ask Directory for a contact's face (`GET /api/contacts/{id}/face`) rather than
+  holding your Immich key.
 - **Birthdays** coming up, from your contacts and the Directory.
 - **Duplicates**: contacts sharing a name, email or phone. Merge keeps every detail, tag, note
   and relationship of both; or mark them as different people.

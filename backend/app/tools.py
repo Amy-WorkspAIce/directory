@@ -9,6 +9,7 @@ import inspect
 from amy_common.mcp import McpTool, ToolFailed
 
 from app.directory import KINDS, RELATIONS, Directory, DirectoryError, as_amy, fold
+from app.immich import Immich, ImmichError
 
 INSTRUCTIONS = (
     "Directory holds contact details: the person's own contacts (private to them) and the public "
@@ -21,7 +22,9 @@ INSTRUCTIONS = (
     "detail of someone else's contact: you only see public details of other people's contacts. "
     "Usernames in other apps (assignees, @mentions, comment authors) are members: who_is gives "
     "their own card. When one of the person's contacts is someone on this install, link_contact "
-    "ties it to their card so their details stay current."
+    "ties it to their card so their details stay current. When the person has connected their "
+    "Immich, contact_photos finds recent photos of someone, and link_immich ties a contact to "
+    "the person Immich recognises by face."
 )
 
 CONTACT = {"type": "string", "description": "The contact's id or exact name"}
@@ -62,14 +65,14 @@ def line(c: dict) -> str:
     return f"- {c['name']} ({where}; id {c['id']})" + (": " + "; ".join(bits[:6]) if bits else "")
 
 
-def tools(directory: Directory) -> list[McpTool]:
+def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
     def run(fn):
         async def wrapped(args: dict) -> str:
             with as_amy():
                 try:
                     out = fn(args)
                     return await out if inspect.isawaitable(out) else out
-                except DirectoryError as exc:
+                except (DirectoryError, ImmichError) as exc:
                     raise ToolFailed(str(exc)) from exc
 
         return wrapped
@@ -201,6 +204,44 @@ def tools(directory: Directory) -> list[McpTool]:
             return f"Linked {c['name']} to @{out['linked']['username']}'s own card."
         return f"{c['name']} is no longer linked to a member's card."
 
+    def own_immich() -> tuple[Immich, str]:
+        owner = directory.mine()
+        if immich is None or not immich.status(owner).get("connected"):
+            raise DirectoryError(
+                "The person hasn't connected their Immich; they can in Directory's Settings."
+            )
+        return immich, owner
+
+    async def contact_photos(args: dict) -> str:
+        c = resolve(str(args.get("contact") or ""), edit=True)
+        im, owner = own_immich()
+        if not c.get("immich_id"):
+            raise DirectoryError(f"{c['name']} isn't linked to Immich yet; link_immich first.")
+        limit = max(1, min(int(args.get("limit") or 6), 24))
+        photos = await im.photos(owner, c["immich_type"], c["immich_id"], limit)
+        where = im.open_url(owner, c["immich_type"], c["immich_id"])
+        if not photos:
+            return f"Immich has no photos of {c['name']} yet. All of them: {where}"
+        lines = [f"- {(p['taken_at'] or '')[:10] or 'undated'}: {p['open_url']}" for p in photos]
+        return f"Newest photos of {c['name']} in Immich (all: {where}):\n" + "\n".join(lines)
+
+    async def link_immich(args: dict) -> str:
+        c = resolve(str(args.get("contact") or ""), edit=True)
+        im, owner = own_immich()
+        name = str(args.get("immich_name") or "").strip() or c["name"]
+        found = await im.people(owner, name)
+        exact = [p for p in found if fold(p["name"]) == fold(name)]
+        if len(exact) != 1:
+            options = ", ".join(p["name"] for p in found[:8])
+            if not found:
+                return f"Immich has no named person matching {name!r}. Name them in Immich first."
+            return f"More than one or no exact match for {name!r}; pick one of: {options}"
+        p = exact[0]
+        directory.link_immich(c["id"], "person", p["id"], p["name"])
+        return (
+            f"Linked {c['name']} to {p['name']} in Immich; new photos of them show up on their own."
+        )
+
     def delete_contact(args: dict) -> str:
         c = resolve(str(args.get("contact") or ""), edit=True)
         directory.delete(c["id"])
@@ -291,6 +332,22 @@ def tools(directory: Directory) -> list[McpTool]:
             "their public details show on it and stay current. Empty username unlinks.",
             run(link_contact),
             {"contact": CONTACT, "username": {"type": "string"}},
+            ["contact"],
+        ),
+        McpTool(
+            "contact_photos", "Recent photos of a contact",
+            "The newest photos of one of the person's contacts in their own Immich, as links. "
+            "The contact must be linked to an Immich person or album (link_immich).",
+            run(contact_photos),
+            {"contact": CONTACT, "limit": {"type": "integer", "description": "1-24, default 6"}},
+            ["contact"], read_only=True,
+        ),
+        McpTool(
+            "link_immich", "Link a contact to their face in Immich",
+            "Tie one of the person's contacts to the person their Immich recognises by face, "
+            "found by name (the contact's own name unless immich_name is given).",
+            run(link_immich),
+            {"contact": CONTACT, "immich_name": {"type": "string"}},
             ["contact"],
         ),
         McpTool(

@@ -1,5 +1,7 @@
 """Directory's web API (``/api``) and the MCP endpoint (``/mcp``)."""
 
+import base64
+import binascii
 from typing import Literal
 
 from amy_common.identity import current
@@ -416,6 +418,24 @@ async def immich_photos(request: Request, contact_id: str, limit: int = 24) -> d
         "open_url": im.open_url(owner, c["immich_type"], c["immich_id"]),
         "photos": photos,
     }
+
+
+@router.get("/contacts/{contact_id}/face")
+async def contact_face(request: Request, contact_id: str) -> Response:
+    """A contact's picture for other apps (Brain, Home): their photo, or else the face of the
+    Immich person they're linked to. Directory keeps the Immich connection; callers never do."""
+    d = _dir(request)
+    c = _run(d.get, contact_id)
+    head, _, data = (c["photo"] or "").partition(",")
+    if head.startswith("data:image/") and head.endswith(";base64"):
+        try:
+            return _picture(base64.b64decode(data, validate=True), head[5:].split(";")[0])
+        except (binascii.Error, ValueError):
+            pass
+    if c["owner"] == _run(d.mine) and c.get("immich_type") == "person" and c.get("immich_id"):
+        owner = _run(d.mine)
+        return _picture(*await _irun(_immich(request).image(owner, "person", c["immich_id"])))
+    raise HTTPException(404, f"There's no picture of {c['name']}.")
 
 
 class ImmichPhotoIn(BaseModel):

@@ -12,7 +12,7 @@ from PIL import Image
 from app.config import Settings
 from app.immich import clean_url
 from app.main import _on_deleted, create_app
-from tests.conftest import SECRET, bot, person
+from tests.conftest import SECRET, Mcp, bot, person
 
 KEY = "immich-key-123"
 LAUREN = "11111111-1111-1111-1111-111111111111"
@@ -280,3 +280,42 @@ def test_adding_details_answers_with_the_whole_contact(client):
                     json={"fields": [{"kind": "birthday", "value": "1990-04-12"}]}, headers=alex)  # fmt: skip
     assert r.status_code == 200
     assert r.json()["relations"] == [] and "member_match" in r.json()
+
+
+def test_other_apps_get_a_face_without_the_immich_key(client, immich):
+    alex = person(client, "alex", "admin")
+    cid = new_contact(client, alex)
+    assert client.get(f"/api/contacts/{cid}/face", headers=alex).status_code == 404
+    connect(client, alex)
+    client.post(f"/api/contacts/{cid}/immich", json={"type": "person", "id": LAUREN},
+                headers=alex)  # fmt: skip
+    face = client.get(f"/api/contacts/{cid}/face", headers=alex)
+    assert face.status_code == 200 and face.headers["content-type"] == "image/jpeg"
+    as_brain = {"Authorization": "Bearer test-key", "X-Amy-As": "alex"}
+    assert client.get(f"/api/contacts/{cid}/face", headers=as_brain).status_code == 200
+    assert client.get(f"/api/contacts/{cid}/face",
+                      headers=person(client, "sam")).status_code == 404  # fmt: skip
+
+    client.post(f"/api/contacts/{cid}/immich/photo", json={"asset_id": ASSET2}, headers=alex)
+    calls = len(immich.calls)
+    face = client.get(f"/api/contacts/{cid}/face", headers=alex)
+    assert face.status_code == 200 and face.headers["content-type"] == "image/jpeg"
+    assert len(immich.calls) == calls
+
+
+def test_amy_finds_photos_and_links_a_face_by_name(client):
+    alex = person(client, "alex", "admin")
+    amy = Mcp(client, alex)
+    cid = new_contact(client, alex, "Lauren")
+    text, err = amy.call("link_immich", contact="Lauren")
+    assert err and "connected their Immich" in text
+    connect(client, alex)
+    text, err = amy.call("contact_photos", contact=cid)
+    assert err and "isn't linked" in text
+    text, err = amy.call("link_immich", contact=cid)
+    assert not err and "Linked Lauren to Lauren" in text
+    text, err = amy.call("contact_photos", contact="Lauren", limit=1)
+    assert not err and f"http://immich.test/photos/{ASSET2}" in text and ASSET1 not in text
+    other = new_contact(client, alex, "Laur")
+    text, err = amy.call("link_immich", contact=other)
+    assert not err and "pick one of: Lauren, Laurence Fox" in text
