@@ -158,6 +158,9 @@ def parse_vcards(text: str) -> list[dict]:
                     "value": _unescape(value),
                 }
             )
+        elif name == "X-AMY-OTHER":
+            label = (params.get("X-LABEL") or [""])[0]
+            card["fields"].append({"kind": "other", "label": label, "value": _unescape(value)})
         elif name == "NOTE":
             card["notes"].append(_unescape(value).strip())
         elif name == "CATEGORIES":
@@ -201,8 +204,10 @@ def _fold(line: str) -> str:
     return "\r\n".join(out)
 
 
-def to_vcard(c: dict) -> str:
-    """One contact as a vCard 3.0, with the fields the caller may see."""
+def to_vcard(c: dict, sync: bool = False) -> str:
+    """One contact as a vCard 3.0, with the fields the caller may see. ``sync`` is for
+    CardDAV: details with no vCard property go in X-AMY-OTHER, so they come back as details
+    rather than notes when a phone sends the card back."""
     name = c["name"]
     words = name.split()
     family, given = (words[-1], " ".join(words[:-1])) if len(words) > 1 else (name, "")
@@ -231,6 +236,9 @@ def to_vcard(c: dict) -> str:
             lines.append(f"URL{typ}:{value}")
         elif label == "nickname":
             lines.append(f"NICKNAME:{_escape(value)}")
+        elif sync:
+            safe = re.sub(r'[";:,]', " ", label).strip()
+            lines.append(f'X-AMY-OTHER;X-LABEL="{safe}":{_escape(value)}')
         else:
             lines.append(f"NOTE:{_escape((label + ': ' if label else '') + value)}")
     if c.get("notes"):

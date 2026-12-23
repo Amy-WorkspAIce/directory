@@ -104,7 +104,7 @@ export type NewContact = { name: string; fields?: Field[]; notes?: string; tags?
 export class Api {
   constructor(private key: string) {}
 
-  private async raw(path: string, init: RequestInit = {}): Promise<Response> {
+  async raw(path: string, init: RequestInit = {}): Promise<Response> {
     const json = typeof init.body === "string";
     const resp = await fetch(path, {
       ...init,

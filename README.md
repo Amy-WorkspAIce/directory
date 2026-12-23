@@ -19,6 +19,24 @@ people up and to keep their details when you tell her them.
 - Only the owner changes a contact. Anyone can **Copy to my contacts** to keep their own
   version of a public one.
 
+## Sync with your phone (v0.5)
+
+Directory speaks CardDAV, so iPhone and Mac Contacts, Android (with DAVx5) and Thunderbird
+keep your contacts in step both ways (AMY-200). In **Settings > Phone sync** make an app
+password for each device (shown once; revoke it there when you lose the device), then add a
+CardDAV account on the device with the server address shown there (`https://your-host/dav/`),
+your username and that app password. Never your hub password.
+
+- **Contacts** is your own contacts: add, change or delete one on the phone and it changes
+  here (undo it in Activity), and the other way round. The phone can't see which details are
+  public, Immich links or relationships, so a change from it keeps them. Your own card can't
+  be deleted from a phone.
+- **Directory** is a second, read-only address book: everyone else's public cards with only
+  their public details.
+- **HTTPS:** iPhones expect it. Over plain `http://` turn off **Use SSL** in the account's
+  Advanced settings and set the port. Putting the suite behind HTTPS (AMY-12) fixes both
+  that and the password travelling unencrypted on your network.
+
 ## Features (v0.3)
 
 - **Contacts** with a photo, any number of emails, phones, organizations and roles, addresses,

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog } from "@amy-workspaice/suite/dialog";
+import { PhoneSync } from "@amy-workspaice/suite/phonesync";
+import "@amy-workspaice/suite/phonesync.css";
 import type { Ctx } from "../App";
 import { birthdayText, type ContactDetail, type ImmichItem, type ImmichKind, type ImmichPhotos, type ImmichStatus } from "../api";
 
@@ -161,6 +163,10 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
           </form>
         </section>
       )}
+      <section className="card">
+        <h2>Phone sync</h2>
+        <PhoneSync api={api} appName="Directory" onError={onError} />
+      </section>
     </div>
   );
 }
