@@ -6,7 +6,8 @@ the app key). ``visibility`` is 'private' (only the owner, and Amy when she help
 one card each person has about themselves, made when they first sign in. ``linked`` ties a
 contact in someone's own address book to a member's card ("this is Kim"), so Kim's public
 details show on it and stay current. ``thumb`` is a small copy of the photo for lists of people
-in other apps.
+in other apps. ``immich_type``/``immich_id``/``immich_name`` tie one of my contacts to a person
+or album in my own Immich (AMY-211), shown only to me.
 
 Each ``contact_fields`` row is one detail (an email, a phone, an organization and role, an
 address, a birthday, a link). ``public`` says whether it shows to others when the contact is
@@ -35,6 +36,9 @@ CREATE TABLE IF NOT EXISTS contacts (
     member TEXT,
     linked TEXT,
     thumb TEXT NOT NULL DEFAULT '',
+    immich_type TEXT,
+    immich_id TEXT,
+    immich_name TEXT,
     search TEXT NOT NULL DEFAULT '',
     search_public TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL,
@@ -101,7 +105,13 @@ class Database:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
             have = {r[1] for r in db.execute("PRAGMA table_info(contacts)")}
-            for col, kind in (("linked", "TEXT"), ("thumb", "TEXT NOT NULL DEFAULT ''")):
+            for col, kind in (
+                ("linked", "TEXT"),
+                ("thumb", "TEXT NOT NULL DEFAULT ''"),
+                ("immich_type", "TEXT"),
+                ("immich_id", "TEXT"),
+                ("immich_name", "TEXT"),
+            ):
                 if col not in have:
                     db.execute(f"ALTER TABLE contacts ADD COLUMN {col} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS contacts_linked ON contacts(linked)")

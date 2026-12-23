@@ -4,6 +4,7 @@ import { confirmDialog } from "@amy-workspaice/suite/dialog";
 import type { Ctx } from "../App";
 import { birthdayText, KIND_LABELS, PUBLIC_BY_DEFAULT, type Contact, type ContactDetail, type Field, type Kind, type Visibility } from "../api";
 import { Avatar, resizePhoto } from "./common";
+import { ImmichSection } from "./Immich";
 
 type Draft = { name: string; photo: string; notes: string; tags: string; visibility: Visibility; fields: Field[] };
 
@@ -179,6 +180,17 @@ export function ContactDrawer({ ctx, id, onClose, onOpen }: { ctx: Ctx; id: stri
           </div>
         )}
         {contact?.mine && <Relations ctx={ctx} contact={contact} onChange={setContact} onOpen={onOpen} />}
+        {contact?.mine && (
+          <ImmichSection
+            ctx={ctx}
+            contact={contact}
+            onChange={(c) => {
+              setContact(c);
+              setDraft(draftOf(c));
+            }}
+            goSettings={() => ctx.go("settings")}
+          />
+        )}
         {contact?.mine && !contact.member && (
           <div className="danger-zone">
             <button className="link danger" onClick={() => void remove()}>

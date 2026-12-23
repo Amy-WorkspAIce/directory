@@ -281,6 +281,11 @@ class Directory:
             "created_at": c["created_at"],
             "updated_at": c["updated_at"],
             "linked": None,
+            "immich": (
+                {"type": c["immich_type"], "id": c["immich_id"], "name": c["immich_name"] or ""}
+                if mine and c.get("immich_id")
+                else None
+            ),
         }
         card = self._card(c["linked"]) if mine and c.get("linked") else None
         if card is not None:
@@ -612,6 +617,27 @@ class Directory:
         merged = [{k: f[k] for k in ("kind", "label", "value", "public")} for f in keep] + new
         return self.update(contact_id, {"fields": merged})
 
+    def link_immich(self, contact_id: str, kind: str | None, ref: str = "", name: str = "") -> dict:
+        """Tie one of my contacts to a person or album in my Immich (``kind`` None unties it).
+        Undoable like any change."""
+        c = self.get(contact_id, edit=True)
+        before = self.db.snapshot([contact_id])
+        base = {k: v for k, v in c.items() if k not in ("id", "search", "search_public")}
+        base |= {
+            "immich_type": kind,
+            "immich_id": (ref or None) if kind else None,
+            "immich_name": name[:200] if kind else None,
+        }
+        self._write(contact_id, base, None)
+        what = (
+            f"Linked {c['name']} to {'Immich person' if kind == 'person' else 'Immich album'} "
+            f"{name}"
+            if kind
+            else f"Unlinked {c['name']} from Immich"
+        )
+        self.db.log(c["owner"], self.by(), "update", what, [contact_id], before)
+        return self.detail(contact_id)
+
     def delete(self, contact_id: str) -> None:
         c = self.get(contact_id, edit=True)
         if c["member"]:
@@ -770,6 +796,9 @@ class Directory:
             base["visibility"] = "public"
         if not keep.get("linked") and gone.get("linked"):
             base["linked"] = gone["linked"]
+        if not keep.get("immich_id") and gone.get("immich_id"):
+            for k in ("immich_type", "immich_id", "immich_name"):
+                base[k] = gone[k]
         self._write(keep["id"], base, fields)
         with self.db.connect() as db:
             db.execute(

@@ -72,11 +72,20 @@ export type Contact = {
   created_at: number;
   updated_at: number;
   linked: { username: string; card: string; name: string; photo: string } | null;
+  immich: ImmichLink | null;
 };
+
+export type ImmichKind = "person" | "album";
+export type ImmichLink = { type: ImmichKind; id: string; name: string };
+export type ImmichHosts = { saved: string[]; from_setting: string[] };
+export type ImmichStatus = { connected: boolean; url?: string; user?: string; connected_at?: number; hosts: ImmichHosts; can_allow: boolean };
+export type ImmichItem = { id: string; name: string; open_url: string; birth_date?: string | null; count?: number };
+export type ImmichPhoto = { id: string; taken_at: string | null; open_url: string };
+export type ImmichPhotos = { type: ImmichKind; name: string; open_url: string; photos: ImmichPhoto[] };
 
 export type Relation = { id: string; type: string; label: string; other: { id: string; name: string } };
 export type MemberMatch = { username: string; card: string; name: string; why: string };
-export type ContactDetail = Contact & { relations: Relation[]; member_match: MemberMatch | null };
+export type ContactDetail = Contact & { relations: Relation[]; member_match: MemberMatch | null; immich_birthday?: string | null };
 export type PersonCard = { username: string; name: string; photo: string; card: string; title: string };
 export type RelationType = { id: string; label: string; reverse: string };
 export type SystemInfo = {
@@ -151,6 +160,25 @@ export class Api {
     this.request<{ people: Record<string, PersonCard> }>(`/api/people?u=${encodeURIComponent(usernames.join(","))}`).then((r) => r.people);
   activity = () => this.request<Activity[]>("/api/activity");
   undo = (id: string) => this.send<void>(`/api/activity/${id}/undo`, "POST");
+  addFields = (id: string, fields: Field[]) => this.send<ContactDetail>(`/api/contacts/${id}/fields`, "POST", { fields });
+  immich = () => this.request<ImmichStatus>("/api/immich");
+  immichConnect = (url: string, api_key: string) => this.send<Omit<ImmichStatus, "hosts" | "can_allow">>("/api/immich", "PUT", { url, api_key });
+  immichDisconnect = () => this.send<void>("/api/immich", "DELETE");
+  immichHosts = (hosts: string[]) => this.send<ImmichHosts>("/api/immich/hosts", "PUT", { hosts });
+  immichFind = (kind: ImmichKind, q: string) =>
+    this.request<ImmichItem[]>(`/api/immich/${kind === "person" ? "people" : "albums"}?${new URLSearchParams({ q, limit: "12" })}`);
+  immichLink = (id: string, type: ImmichKind, ref: string) => this.send<ContactDetail>(`/api/contacts/${id}/immich`, "POST", { type, id: ref });
+  immichUnlink = (id: string) => this.send<ContactDetail>(`/api/contacts/${id}/immich`, "DELETE");
+  immichPhotos = (id: string) => this.request<ImmichPhotos>(`/api/contacts/${id}/immich/photos?limit=12`);
+  immichUsePhoto = (id: string, asset_id: string | null) =>
+    this.send<ContactDetail>(`/api/contacts/${id}/immich/photo`, "POST", { asset_id });
+
+  /** A picture behind the signed-in API (Immich's, through Directory), as an object URL. */
+  async picture(path: string): Promise<string> {
+    const resp = await this.raw(path);
+    return URL.createObjectURL(await resp.blob());
+  }
+
   signOut = () => this.send<void>("/api/auth/sign-out", "POST").catch(() => undefined);
 
   /** Download a vCard file (one contact, or all of mine) through the signed-in API. */

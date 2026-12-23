@@ -6,9 +6,10 @@ import { DialogHost } from "@amy-workspaice/suite/dialog";
 import { ContactsView } from "./views/ContactsView";
 import { ContactDrawer } from "./views/ContactDrawer";
 import { ActivityView, BirthdaysView, DuplicatesView, ImportView } from "./views/Other";
+import { SettingsView } from "./views/Immich";
 
-export type View = "mine" | "directory" | "birthdays" | "duplicates" | "import" | "activity";
-const VIEWS: View[] = ["mine", "directory", "birthdays", "duplicates", "import", "activity"];
+export type View = "mine" | "directory" | "birthdays" | "duplicates" | "import" | "activity" | "settings";
+const VIEWS: View[] = ["mine", "directory", "birthdays", "duplicates", "import", "activity", "settings"];
 
 function parse(path: string): { view: View; contact: string | null; member?: string } {
   const [, first = "", second = ""] = path.split("/");
@@ -26,6 +27,7 @@ export type Ctx = {
   open: (id: string) => void;
   changed: number;
   touch: () => void;
+  go: (v: View) => void;
 };
 
 export function App({ signInError = "" }: { signInError?: string }) {
@@ -118,7 +120,7 @@ export function App({ signInError = "" }: { signInError?: string }) {
     );
   }
 
-  const ctx: Ctx = { api, system, onError, open, changed, touch };
+  const ctx: Ctx = { api, system, onError, open, changed, touch, go };
   const nav = (v: View, icon: IconName, label: string, count?: number) => (
     <button className={current === v ? "active" : ""} onClick={() => go(v)}>
       <Icon name={icon} /> {label}
@@ -141,6 +143,7 @@ export function App({ signInError = "" }: { signInError?: string }) {
           {nav("duplicates", "copy", "Duplicates")}
           {nav("import", "upload", "Import and export")}
           {nav("activity", "history", "Activity")}
+          {nav("settings", "settings", "Settings")}
         </nav>
         {system?.me && (
           <div className="signed-in">
@@ -174,6 +177,7 @@ export function App({ signInError = "" }: { signInError?: string }) {
         {current === "duplicates" && <DuplicatesView ctx={ctx} />}
         {current === "import" && <ImportView ctx={ctx} />}
         {current === "activity" && <ActivityView ctx={ctx} />}
+        {current === "settings" && <SettingsView ctx={ctx} />}
       </div>
       {contact && <ContactDrawer key={contact} ctx={ctx} id={contact} onClose={close} onOpen={open} />}
       <DialogHost />

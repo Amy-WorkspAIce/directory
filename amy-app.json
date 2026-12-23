@@ -40,5 +40,12 @@
     }
   ],
   "available": true,
-  "identity_env": "AMY_HUB_SECRET"
+  "identity_env": "AMY_HUB_SECRET",
+  "settings": [
+    {
+      "name": "AMY_DIRECTORY_ALLOW_HOSTS",
+      "label": "Hosts Directory may reach",
+      "description": "Optional. Hosts inside your network that people's Immich addresses may point at, comma-separated (e.g. 192.168.1.10). Admins can also allow hosts later in Directory's Settings."
+    }
+  ]
 }

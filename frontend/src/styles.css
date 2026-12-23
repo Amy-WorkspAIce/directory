@@ -171,3 +171,26 @@ label.button.disabled { opacity: 0.45; pointer-events: none; }
   .field-row > select { grid-column: 1 / -1; }
   .field-row > .field-label { grid-column: 1 / 2; }
 }
+
+.settings h2 { display: flex; align-items: center; gap: var(--space-2); margin-top: 0; }
+.immich-form { display: flex; flex-direction: column; gap: var(--space-3); max-width: 560px; }
+.immich-form label { display: flex; flex-direction: column; gap: var(--space-1); }
+.immich-form button, .immich .suggest button { align-self: flex-start; width: auto; }
+.steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: var(--space-1); }
+.immich-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.immich { display: flex; flex-direction: column; gap: var(--space-2); }
+.immich h3 { margin: var(--space-2) 0 0; }
+.immich .row { justify-content: space-between; }
+.row-actions { display: inline-flex; gap: var(--space-3); align-items: center; }
+.immich .suggest { justify-content: flex-start; }
+.immich .suggest .small { flex: 1; min-width: 0; }
+.immich-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--space-1); }
+.immich-grid li { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--night-200); }
+.immich-grid .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-actions { position: absolute; inset: auto 0 0 0; display: flex; justify-content: flex-end; gap: 2px; padding: 2px; background: linear-gradient(transparent, rgb(0 0 0 / 0.55)); opacity: 0; transition: opacity 0.15s; }
+.immich-grid li:hover .thumb-actions, .immich-grid li:focus-within .thumb-actions { opacity: 1; }
+.thumb-actions a, .thumb-actions button { color: #fff; background: none; border: none; padding: 4px; display: inline-flex; }
+.thumb.round { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+.thumb.blank { display: block; width: 100%; height: 100%; background: var(--night-200); }
+.thumb.round.blank { width: 36px; height: 36px; }
+@media (hover: none) { .thumb-actions { opacity: 1; } }

@@ -16,6 +16,7 @@ from app import __version__, routes, tools
 from app.config import Settings, get_settings
 from app.db import Database
 from app.directory import Directory
+from app.immich import Immich
 from app.scopes import SCOPES
 from app.security import load_or_create_api_key, require_api_key
 
@@ -41,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.hub_accounts.sponsor_of,
     )
     app.state.directory.backfill_thumbs()
+    app.state.immich = Immich(settings.data_dir / "immich.db", settings.allow_hosts())
     app.state.mcp = McpServer(
         "Directory", __version__, tools.INSTRUCTIONS, tools.tools(app.state.directory),
         scopes=SCOPES,
@@ -53,12 +55,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     )
     app.include_router(routes.public)
-    app.include_router(app.state.people.router(on_deleted=app.state.directory.delete_person))
+    app.include_router(app.state.people.router(on_deleted=_on_deleted(app)))
     app.include_router(routes.router)
     app.include_router(app.state.hub_accounts.router(require_api_key))
     app.include_router(routes.mcp)
     _mount_frontend(app, settings)
     return app
+
+
+def _on_deleted(app: FastAPI):
+    """When the hub deletes an account: their contacts, and their Immich connection."""
+
+    def deleted(username: str) -> dict:
+        app.state.immich.disconnect(app.state.directory.key_of(username))
+        return app.state.directory.delete_person(username)
+
+    return deleted
 
 
 def _exporter(directory: Directory):

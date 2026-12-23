@@ -19,7 +19,7 @@ people up and to keep their details when you tell her them.
 - Only the owner changes a contact. Anyone can **Copy to my contacts** to keep their own
   version of a public one.
 
-## Features (v0.2)
+## Features (v0.3)
 
 - **Contacts** with a photo, any number of emails, phones, organizations and roles, addresses,
   a birthday, links and other details, plus tags and notes. Search across all of it.
@@ -32,6 +32,11 @@ people up and to keep their details when you tell her them.
   and on the Duplicates page. `/member/<username>` opens a person's card.
 - **People in every app**: Tasks, Docs and the other apps show members' names and photos from
   their cards (public cards only), and clicking one opens it here.
+- **Photos from Immich**: if you run [Immich](https://immich.app), connect it under Settings
+  with its address and an API key you make in Immich. Then link a contact to a person Immich
+  recognises (it suggests one by name) or to an album: their newest photos show on the contact,
+  one click makes one their photo, and a birthday Immich knows can be added. Only you see them;
+  Directory uses your own key, which stays on the server and is never shown again.
 - **Birthdays** coming up, from your contacts and the Directory.
 - **Duplicates**: contacts sharing a name, email or phone. Merge keeps every detail, tag, note
   and relationship of both; or mark them as different people.
@@ -53,6 +58,10 @@ people up and to keep their details when you tell her them.
 
 From the hub's Admin Dashboard: **Apps → Directory → Install**. It runs on port 8560 with its
 data in `/data`. Open it from Home or the hub, and you're signed in.
+
+Directory won't reach into your own network unless an admin allows the host: in Directory's
+**Settings → Hosts inside your network** (for a home Immich, e.g. `192.168.1.10`), or with the
+optional install setting `AMY_DIRECTORY_ALLOW_HOSTS` (comma-separated).
 
 ## Develop
 

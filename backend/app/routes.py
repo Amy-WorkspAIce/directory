@@ -2,11 +2,13 @@
 
 from typing import Literal
 
+from amy_common.identity import current
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import __version__
 from app.directory import RELATIONS, Directory, DirectoryError
+from app.immich import Immich, ImmichError, as_photo
 from app.security import require_api_key
 from app.vcard import parse_csv, parse_vcards, to_vcard
 
@@ -208,7 +210,9 @@ class FieldsIn(BaseModel):
 async def add_fields(request: Request, contact_id: str, body: FieldsIn) -> dict:
     """Add details to a contact (ones it has are skipped) and remove details by value."""
     fields = [f.model_dump() for f in body.fields]
-    return _run(_dir(request).add_fields, contact_id, fields, body.remove)
+    d = _dir(request)
+    _run(d.add_fields, contact_id, fields, body.remove)
+    return _run(d.detail, contact_id)
 
 
 @router.get("/member-matches")
@@ -268,6 +272,170 @@ async def my_export(request: Request) -> dict:
     d = _dir(request)
     return {"contacts": [c | {"relations": d.relations_of(d.db.contact(c["id"]))} for c in _run(d.export)],
             "activity": _run(d.activity, 500)}  # fmt: skip
+
+
+def _immich(request: Request) -> Immich:
+    return request.app.state.immich
+
+
+async def _irun(coro):
+    try:
+        return await coro
+    except (ImmichError, DirectoryError) as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+def _picture(raw: bytes, media: str) -> Response:
+    return Response(raw, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+
+
+class ImmichIn(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    api_key: str = Field(min_length=1, max_length=200)
+
+
+@router.get("/immich")
+async def immich_status(request: Request) -> dict:
+    """Whether the caller's Immich is connected, and where (the key is never sent back), and the
+    hosts inside the network an Immich may be at, which an admin may change."""
+    d = _dir(request)
+    im = _immich(request)
+    return im.status(_run(d.mine)) | {"hosts": im.hosts(), "can_allow": _is_admin(d)}
+
+
+def _is_admin(d: Directory) -> bool:
+    return d.person() is not None and current().admin
+
+
+class HostsIn(BaseModel):
+    hosts: list[str] = Field(default_factory=list, max_length=50)
+
+
+@router.put("/immich/hosts")
+async def immich_hosts(request: Request, body: HostsIn) -> dict:
+    """Hosts inside the network that people's Immich addresses may point at (admins only)."""
+    d = _dir(request)
+    if not _is_admin(d):
+        raise HTTPException(403, "Only an admin can let Directory reach into the network.")
+    try:
+        return _immich(request).set_hosts(body.hosts, d.person() or "")
+    except ImmichError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+def _person_only(d: Directory) -> str:
+    if d.person() is None:
+        raise HTTPException(403, "Only a person can connect their own Immich.")
+    return d.mine()
+
+
+@router.put("/immich")
+async def immich_connect(request: Request, body: ImmichIn) -> dict:
+    owner = _person_only(_dir(request))
+    return await _irun(_immich(request).connect_account(owner, body.url, body.api_key))
+
+
+@router.delete("/immich", status_code=204)
+async def immich_disconnect(request: Request) -> Response:
+    _immich(request).disconnect(_person_only(_dir(request)))
+    return Response(status_code=204)
+
+
+@router.get("/immich/people")
+async def immich_people(request: Request, q: str = "", limit: int = 30) -> list[dict]:
+    owner = _run(_dir(request).mine)
+    found = await _irun(_immich(request).people(owner, q))
+    return found[: max(1, min(limit, 200))]
+
+
+@router.get("/immich/albums")
+async def immich_albums(request: Request, q: str = "", limit: int = 30) -> list[dict]:
+    owner = _run(_dir(request).mine)
+    found = await _irun(_immich(request).albums(owner, q))
+    return found[: max(1, min(limit, 200))]
+
+
+@router.get("/immich/people/{person_id}/face")
+async def immich_face(request: Request, person_id: str) -> Response:
+    owner = _run(_dir(request).mine)
+    return _picture(*await _irun(_immich(request).image(owner, "person", person_id)))
+
+
+@router.get("/immich/assets/{asset_id}/thumbnail")
+async def immich_thumbnail(request: Request, asset_id: str, size: str = "thumbnail") -> Response:
+    owner = _run(_dir(request).mine)
+    return _picture(*await _irun(_immich(request).image(owner, "asset", asset_id, size)))
+
+
+def _linked(d: Directory, contact_id: str) -> dict:
+    c = _run(d.get, contact_id, True)
+    if not c.get("immich_id"):
+        raise HTTPException(409, f"{c['name']} isn't linked to Immich.")
+    return c
+
+
+class ImmichLinkIn(BaseModel):
+    type: Literal["person", "album"]
+    id: str = Field(min_length=8, max_length=64)
+
+
+@router.post("/contacts/{contact_id}/immich")
+async def immich_link(request: Request, contact_id: str, body: ImmichLinkIn) -> dict:
+    """Link one of my contacts to a person or album in my Immich. For a person Immich has a
+    birthday for, and the contact has none, ``immich_birthday`` offers it."""
+    d = _dir(request)
+    _run(d.get, contact_id, True)
+    owner = _run(d.mine)
+    found = await _irun(_immich(request).lookup(owner, body.type, body.id))
+    out = _run(d.link_immich, contact_id, body.type, found["id"], found["name"])
+    has_birthday = any(f["kind"] == "birthday" for f in out["fields"])
+    out["immich_birthday"] = None if has_birthday else found["birth_date"]
+    return out
+
+
+@router.delete("/contacts/{contact_id}/immich")
+async def immich_unlink(request: Request, contact_id: str) -> dict:
+    return _run(_dir(request).link_immich, contact_id, None)
+
+
+@router.get("/contacts/{contact_id}/immich/photos")
+async def immich_photos(request: Request, contact_id: str, limit: int = 24) -> dict:
+    d = _dir(request)
+    c = _linked(d, contact_id)
+    im = _immich(request)
+    owner = _run(d.mine)
+    photos = await _irun(im.photos(owner, c["immich_type"], c["immich_id"], limit))
+    return {
+        "type": c["immich_type"],
+        "name": c["immich_name"],
+        "open_url": im.open_url(owner, c["immich_type"], c["immich_id"]),
+        "photos": photos,
+    }
+
+
+class ImmichPhotoIn(BaseModel):
+    asset_id: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/contacts/{contact_id}/immich/photo")
+async def immich_use_photo(request: Request, contact_id: str, body: ImmichPhotoIn) -> dict:
+    """Use a photo from Immich as the contact's photo: one of their photos (``asset_id``), or
+    the face Immich shows for the linked person."""
+    d = _dir(request)
+    c = _linked(d, contact_id)
+    owner = _run(d.mine)
+    if body.asset_id:
+        raw, _ = await _irun(_immich(request).image(owner, "asset", body.asset_id, "preview"))
+    elif c["immich_type"] == "person":
+        raw, _ = await _irun(_immich(request).image(owner, "person", c["immich_id"]))
+    else:
+        raise HTTPException(400, "Pick one of the album's photos.")
+    try:
+        photo = as_photo(raw)
+    except ImmichError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    _run(d.update, contact_id, {"photo": photo})
+    return _run(d.detail, contact_id)
 
 
 @mcp.post("/mcp")
