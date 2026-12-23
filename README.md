@@ -14,17 +14,24 @@ people up and to keep their details when you tell her them.
   Emails, organizations and links start shared; phones, addresses and birthdays start private.
 - **Notes and relationships are always yours**, even on a public contact.
 - **Your own card**: everyone who signs in gets a public card about themselves, with just their
-  username until they fill it in. It can be made private but not deleted.
+  username until they fill it in. It can be made private but not deleted. The hub keeps only
+  your username, so this card is your profile: the other apps show your name and photo from it.
 - Only the owner changes a contact. Anyone can **Copy to my contacts** to keep their own
   version of a public one.
 
-## Features (v0.1)
+## Features (v0.2)
 
 - **Contacts** with a photo, any number of emails, phones, organizations and roles, addresses,
   a birthday, links and other details, plus tags and notes. Search across all of it.
 - **Directory**: everyone's own card and every public contact, with only what they share.
 - **Relationships** between contacts (manages / reports to, works with, partner, family,
   friend, assistant, client, introduced by), private to you.
+- **Linked to people on the install**: link a contact of yours to someone's own card and it
+  shows what they share there, always current, next to your own details about them. Contacts
+  that look like someone here (same public email, or same name) are suggested in the contact
+  and on the Duplicates page. `/member/<username>` opens a person's card.
+- **People in every app**: Tasks, Docs and the other apps show members' names and photos from
+  their cards (public cards only), and clicking one opens it here.
 - **Birthdays** coming up, from your contacts and the Directory.
 - **Duplicates**: contacts sharing a name, email or phone. Merge keeps every detail, tag, note
   and relationship of both; or mark them as different people.
@@ -34,10 +41,12 @@ people up and to keep their details when you tell her them.
 - **Export** one contact or all of yours as vCard.
 - **Activity** with **Undo** for every change, by you or by Amy. An import is one step.
 - **Amy** (through the AI Platform, which the hub connects automatically): `search_contacts`,
-  `search_directory`, `read_contact`, `upcoming_birthdays`, `add_contact`, `update_contact`,
-  `relate_contacts`, `delete_contact`. What she adds is private unless you ask.
+  `search_directory`, `read_contact`, `who_is`, `upcoming_birthdays`, `add_contact`,
+  `update_contact`, `link_contact`, `relate_contacts`, `delete_contact`. What she adds is private unless you ask.
 - **Bots** (hub service accounts) get scopes: `directory:read` (only the public Directory),
   `contacts:read` and `contacts:write` (the contacts of the admin who sponsors the bot).
+  Brain uses the main key with `X-Amy-As: <username>` to keep each person's contact details in
+  their own contacts.
 - When an account is deleted in the hub, its contacts and card go too.
 
 ## Install

@@ -31,11 +31,13 @@ SCOPES = ScopeMap(
         ("GET /mcp", PUBLIC),
         ("POST /mcp", TOOLS),
         ("GET /api/directory*", "directory:read"),
+        ("GET /api/people", "directory:read"),
         ("GET /api/*", "contacts:read"),
         ("* /api/*", "contacts:write"),
     ],
     tools=[
         ("search_directory", "directory:read"),
+        ("who_is", "directory:read"),
         ("search_*", "contacts:read"),
         ("read_*", "contacts:read"),
         ("upcoming_*", "contacts:read"),

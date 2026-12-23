@@ -10,10 +10,17 @@ set (``@owner``). A hub service account works in its sponsor's contacts (AMY-183
 only ``directory:read`` sees just the public Directory.
 
 **Your card.** Everyone who signs in gets one public card about themselves (``member``), with
-only their username until they fill it in. It can be made private but not deleted.
+only their username until they fill it in: the hub keeps no name or email to copy from, so the
+card is where a person's profile lives. It can be made private but not deleted.
+
+**Linked contacts.** A contact in my own address book can be linked to a member's card ("this
+is Kim"). It then shows Kim's public details next to mine, kept current, and other apps can find
+it from Kim's username. ``people()`` is how the suite turns usernames into names and faces.
 """
 
+import base64
 import datetime as dt
+import io
 import json
 import re
 from collections.abc import Callable
@@ -43,6 +50,26 @@ RELATIONS = {
     "introduced": ("introduced", "was introduced by"),
 }
 READ_SCOPES = {"contacts:read", "contacts:write"}
+THUMB = 96
+
+
+def thumbnail(photo: str) -> str:
+    """A small square JPEG of a photo, as a data URL, for lists of people; '' if it can't."""
+    if not photo:
+        return ""
+    try:
+        from PIL import Image, ImageOps
+
+        raw = base64.b64decode(photo.split(",", 1)[1])
+        with Image.open(io.BytesIO(raw)) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im = ImageOps.fit(im, (THUMB, THUMB))
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=80)
+    except Exception:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+
 
 _for_amy: ContextVar[bool] = ContextVar("directory_for_amy", default=False)
 
@@ -233,7 +260,7 @@ class Directory:
 
     def shown(self, c: dict, fields: list[dict]) -> dict:
         mine = c["owner"] == self.me()
-        return {
+        out = {
             "id": c["id"],
             "name": c["name"],
             "photo": c["photo"],
@@ -253,7 +280,25 @@ class Directory:
             "created_by": c["created_by"],
             "created_at": c["created_at"],
             "updated_at": c["updated_at"],
+            "linked": None,
         }
+        card = self._card(c["linked"]) if mine and c.get("linked") else None
+        if card is not None:
+            out["linked"] = {"username": card["member"], "card": card["id"], "name": card["name"],
+                             "photo": card["photo"]}  # fmt: skip
+            have = {(f["kind"], same_value(f["kind"], f["value"])) for f in out["fields"]}
+            for f in self.db.fields([card["id"]])[card["id"]]:
+                if f["public"] and (f["kind"], same_value(f["kind"], f["value"])) not in have:
+                    out["fields"].append(
+                        {k: f[k] for k in ("id", "kind", "label", "value")}
+                        | {"public": False, "from_card": True}
+                    )
+        return out
+
+    def _card(self, username: str) -> dict | None:
+        """A member's own card, if the caller may see it."""
+        c = self.db.one("SELECT * FROM contacts WHERE member = ?", ((username or "").lower(),))
+        return c if c is not None and self.can_see(c) else None
 
     def many(self, rows: list[dict]) -> list[dict]:
         fields = self.db.fields([c["id"] for c in rows])
@@ -301,6 +346,112 @@ class Directory:
         c = self.get(contact_id)
         out = self.one(c)
         out["relations"] = self.relations_of(c) if out["mine"] else []
+        out["member_match"] = (
+            self._match(c, self.db.fields([c["id"]])[c["id"]])
+            if out["mine"] and not c["member"] and not c.get("linked")
+            else None
+        )
+        return out
+
+    def _members(self) -> tuple[list[dict], dict[str, list[dict]]]:
+        rows = [
+            r
+            for r in self.db.rows("SELECT * FROM contacts WHERE member IS NOT NULL")
+            if self.can_see(r)
+        ]
+        return rows, self.db.fields([r["id"] for r in rows])
+
+    def _match(self, c: dict, fields: list[dict], members=None) -> dict | None:
+        """The member card this contact looks like (same email, else same name), if any."""
+        rows, their = members or self._members()
+        mail = {fold(f["value"]) for f in fields if f["kind"] == "email"}
+        by_name = None
+        for r in rows:
+            if r["owner"] == c["owner"] and r["member"] == (self.person() or "").lower():
+                continue
+            shared = {
+                fold(f["value"]) for f in their[r["id"]] if f["public"] and f["kind"] == "email"
+            }
+            if mail & shared:
+                return {"username": r["member"], "card": r["id"], "name": r["name"],
+                        "why": f"both have {sorted(mail & shared)[0]}"}  # fmt: skip
+            if (
+                by_name is None
+                and fold(r["name"]) == fold(c["name"])
+                and fold(r["name"]) != r["member"]
+            ):
+                by_name = {"username": r["member"], "card": r["id"], "name": r["name"],
+                           "why": "same name"}  # fmt: skip
+        return by_name
+
+    def member_matches(self, limit: int = 50) -> list[dict]:
+        """My contacts that look like someone on the install, to link to their card."""
+        owner = self.mine()
+        rows = self.db.rows(
+            "SELECT * FROM contacts WHERE owner = ? AND member IS NULL AND linked IS NULL "
+            "ORDER BY sort_name",
+            (owner,),
+        )
+        fields = self.db.fields([r["id"] for r in rows])
+        members = self._members()
+        dismissed = {
+            (d["a"], d["b"])
+            for d in self.db.rows("SELECT a, b FROM not_duplicates WHERE owner = ?", (owner,))
+        }
+        out = []
+        for r in rows:
+            m = self._match(r, fields[r["id"]], members)
+            if m and tuple(sorted((r["id"], m["card"]))) not in dismissed:
+                out.append({"contact": {"id": r["id"], "name": r["name"]}, "member": m})
+        return out[:limit]
+
+    def link(self, contact_id: str, username: str | None) -> dict:
+        """Tie one of my contacts to a member's card (or untie it with None)."""
+        c = self.get(contact_id, edit=True)
+        if c["member"]:
+            raise DirectoryError("This is someone's own card; link your contacts to it instead.")
+        card = None
+        if username:
+            card = self._card(username)
+            if card is None:
+                raise DirectoryError(f"No one called {username} has a card you can see.", 404)
+        before = self.db.snapshot([contact_id])
+        self.db.run(
+            "UPDATE contacts SET linked = ?, updated_at = ? WHERE id = ?",
+            (card["member"] if card else None, now(), contact_id),
+        )
+        summary = (
+            f"Linked {c['name']} to {card['name']}'s card" if card else f"Unlinked {c['name']}"
+        )
+        self.db.log(c["owner"], self.by(), "link", summary, [contact_id], before)
+        return self.detail(contact_id)
+
+    def people(self, usernames: list[str], public_only: bool = False) -> dict[str, dict]:
+        """Names and faces for usernames, from their own cards, as the caller may see them."""
+        wanted = list(dict.fromkeys(u.lower() for u in usernames if u))[:200]
+        if not wanted:
+            return {}
+        marks = ",".join("?" * len(wanted))
+        rows = [
+            r
+            for r in self.db.rows(
+                f"SELECT * FROM contacts WHERE member IN ({marks})", tuple(wanted)
+            )
+            if (r["visibility"] == "public" if public_only else self.can_see(r))
+        ]
+        fields = self.db.fields([r["id"] for r in rows])
+        out = {}
+        for r in rows:
+            org = next((f for f in fields[r["id"]] if f["kind"] == "org" and f["public"]), None)
+            out[r["member"]] = {
+                "username": r["member"],
+                "name": r["name"],
+                "photo": r["thumb"] or "",
+                "card": r["id"],
+                "title": " · ".join(
+                    x for x in ((org or {}).get("label", ""), (org or {}).get("value", "")) if x
+                ),
+            }
         return out
 
     def relations_of(self, c: dict) -> list[dict]:
@@ -355,6 +506,8 @@ class Directory:
                 base["name"], json.loads(base["tags"]), fields, base["notes"]
             )
             row = base | {"id": contact_id, "search": search, "search_public": search_public}
+            if "thumb" not in row or row["thumb"] is None:
+                row["thumb"] = thumbnail(row.get("photo") or "")
             cols = ", ".join(row)
             marks = ", ".join(f":{k}" for k in row)
             sets = ", ".join(f"{k} = excluded.{k}" for k in row if k != "id")
@@ -419,8 +572,9 @@ class Directory:
             base["notes"] = patch["notes"].strip()[:20000]
         if patch.get("tags") is not None:
             base["tags"] = json.dumps(clean_tags(patch["tags"]))
-        if patch.get("photo") is not None:
+        if patch.get("photo") is not None and patch["photo"] != c["photo"]:
             base["photo"] = patch["photo"]
+            base["thumb"] = None
         if patch.get("visibility") is not None:
             base["visibility"] = patch["visibility"]
         fields = clean_fields(patch["fields"]) if patch.get("fields") is not None else None
@@ -582,8 +736,9 @@ class Directory:
 
     def not_duplicate(self, a: str, b: str) -> None:
         owner = self.mine()
-        self.get(a, edit=True)
-        self.get(b, edit=True)
+        first, second = self.get(a), self.get(b)
+        if owner not in (first["owner"], second["owner"]):
+            raise DirectoryError("Neither is one of your contacts.", 403)
         lo, hi = sorted((a, b))
         self.db.run("INSERT OR IGNORE INTO not_duplicates VALUES (?, ?, ?)", (owner, lo, hi))
 
@@ -609,9 +764,12 @@ class Directory:
         tags = json.loads(keep["tags"]) + json.loads(gone["tags"])
         base = {k: v for k, v in keep.items() if k not in ("id", "search", "search_public")}
         base |= {"notes": notes, "tags": json.dumps(clean_tags(tags)), "updated_at": now()}
-        base["photo"] = keep["photo"] or gone["photo"]
+        if not keep["photo"] and gone["photo"]:
+            base["photo"], base["thumb"] = gone["photo"], None
         if gone["visibility"] == "public":
             base["visibility"] = "public"
+        if not keep.get("linked") and gone.get("linked"):
+            base["linked"] = gone["linked"]
         self._write(keep["id"], base, fields)
         with self.db.connect() as db:
             db.execute(
@@ -721,6 +879,15 @@ class Directory:
             except DirectoryError as exc:
                 problems.append(f"{name or 'A contact'}: {exc}")
         return out
+
+    def backfill_thumbs(self) -> int:
+        """Small photos for contacts saved before thumbnails existed."""
+        rows = self.db.rows("SELECT id, photo FROM contacts WHERE photo != '' AND thumb = ''")
+        for r in rows:
+            self.db.run(
+                "UPDATE contacts SET thumb = ? WHERE id = ?", (thumbnail(r["photo"]), r["id"])
+            )
+        return len(rows)
 
     def ensure_member(self, username: str) -> dict:
         """The signed-in person's own card, made public with their username the first time."""

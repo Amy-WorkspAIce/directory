@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app import __version__
@@ -197,6 +197,42 @@ class PairIn(BaseModel):
 async def dismiss(request: Request, body: PairIn) -> Response:
     _run(_dir(request).not_duplicate, body.a, body.b)
     return Response(status_code=204)
+
+
+class FieldsIn(BaseModel):
+    fields: list[FieldIn] = Field(default_factory=list, max_length=100)
+    remove: list[str] = Field(default_factory=list, max_length=100)
+
+
+@router.post("/contacts/{contact_id}/fields")
+async def add_fields(request: Request, contact_id: str, body: FieldsIn) -> dict:
+    """Add details to a contact (ones it has are skipped) and remove details by value."""
+    fields = [f.model_dump() for f in body.fields]
+    return _run(_dir(request).add_fields, contact_id, fields, body.remove)
+
+
+@router.get("/member-matches")
+async def member_matches(request: Request) -> list[dict]:
+    return _run(_dir(request).member_matches)
+
+
+class LinkIn(BaseModel):
+    username: str | None = Field(default=None, max_length=60)
+
+
+@router.post("/contacts/{contact_id}/link")
+async def link(request: Request, contact_id: str, body: LinkIn) -> dict:
+    return _run(_dir(request).link, contact_id, body.username)
+
+
+@router.get("/people")
+async def people(
+    request: Request, u: list[str] = Query(default=[], max_length=200), public: bool = False
+) -> dict:
+    """Names, small photos and card ids for usernames (other apps show people with these).
+    ``public=1`` leaves out cards their owner made private, for apps showing them to anyone."""
+    found = _run(_dir(request).people, [x for v in u for x in v.split(",")], public)
+    return {"people": found}
 
 
 class RelationIn(BaseModel):

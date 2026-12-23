@@ -53,7 +53,7 @@ export type Visibility = "private" | "public";
 export type Where = "all" | "mine" | "directory";
 export type Kind = "email" | "phone" | "org" | "address" | "birthday" | "link" | "other";
 
-export type Field = { id?: string; kind: Kind; label: string; value: string; public: boolean };
+export type Field = { id?: string; kind: Kind; label: string; value: string; public: boolean; from_card?: boolean };
 
 export type Contact = {
   id: string;
@@ -71,10 +71,13 @@ export type Contact = {
   created_by: string;
   created_at: number;
   updated_at: number;
+  linked: { username: string; card: string; name: string; photo: string } | null;
 };
 
 export type Relation = { id: string; type: string; label: string; other: { id: string; name: string } };
-export type ContactDetail = Contact & { relations: Relation[] };
+export type MemberMatch = { username: string; card: string; name: string; why: string };
+export type ContactDetail = Contact & { relations: Relation[]; member_match: MemberMatch | null };
+export type PersonCard = { username: string; name: string; photo: string; card: string; title: string };
 export type RelationType = { id: string; label: string; reverse: string };
 export type SystemInfo = {
   version: string;
@@ -142,6 +145,10 @@ export class Api {
   notDuplicate = (a: string, b: string) => this.send<void>("/api/duplicates/dismiss", "POST", { a, b });
   importText = (format: "vcard" | "csv", text: string, visibility: Visibility) =>
     this.send<ImportResult>("/api/import", "POST", { format, text, visibility });
+  link = (id: string, username: string | null) => this.send<ContactDetail>(`/api/contacts/${id}/link`, "POST", { username });
+  memberMatches = () => this.request<{ contact: { id: string; name: string }; member: MemberMatch }[]>("/api/member-matches");
+  people = (usernames: string[]) =>
+    this.request<{ people: Record<string, PersonCard> }>(`/api/people?u=${encodeURIComponent(usernames.join(","))}`).then((r) => r.people);
   activity = () => this.request<Activity[]>("/api/activity");
   undo = (id: string) => this.send<void>(`/api/activity/${id}/undo`, "POST");
   signOut = () => this.send<void>("/api/auth/sign-out", "POST").catch(() => undefined);

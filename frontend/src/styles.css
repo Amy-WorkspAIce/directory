@@ -127,7 +127,7 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 }
 .drawer-head { display: flex; justify-content: flex-end; }
 .drawer-body { display: flex; flex-direction: column; gap: var(--space-3); }
-.drawer-body h3, .relations h3 { margin: var(--space-2) 0 0; }
+.drawer-body h3, .relations h3, .member-link h3 { margin: var(--space-2) 0 0; }
 .drawer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); position: sticky; bottom: calc(-1 * var(--space-8)); background: var(--night-100); padding: var(--space-2) 0; }
 .contact-head { display: flex; align-items: center; gap: var(--space-3); }
 .contact-head h2 { margin: 0; }
@@ -152,7 +152,7 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 .links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .links .row { justify-content: space-between; }
 .link-form { display: flex; flex-direction: column; gap: var(--space-2); }
-.relations { display: flex; flex-direction: column; gap: var(--space-2); }
+.relations, .member-link { display: flex; flex-direction: column; gap: var(--space-2); }
 .danger-zone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .dups { list-style: none; margin: 0; padding: 0; }
 label.button { cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--line-strong); font-weight: 600; background: var(--night-200); }

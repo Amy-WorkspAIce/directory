@@ -3,6 +3,10 @@
 On first start, if no ``AMY_API_KEY`` is configured, a key is generated, stored in
 ``<data_dir>/secrets/api_key`` and printed once to the logs. Every request to ``/api``
 must send it as ``Authorization: Bearer <key>``.
+
+With the main key, an app on the suite network (Brain) may add ``X-Amy-As: <username>`` to work
+in that person's contacts, as that person: the key already reaches everyone's, so this narrows
+it.
 """
 
 import hmac
@@ -11,7 +15,7 @@ import os
 import secrets
 from pathlib import Path
 
-from amy_common.identity import use
+from amy_common.identity import USERNAME, Actor, use
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -20,6 +24,8 @@ from app.config import Settings
 log = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
+
+AS_HEADER = "X-Amy-As"
 
 
 def load_or_create_api_key(settings: Settings) -> str:
@@ -56,6 +62,13 @@ async def require_api_key(
     token = credentials.credentials if credentials else ""
     if token and hmac.compare_digest(token.encode(), expected.encode()):
         request.state.scopes = None
+        acting = request.headers.get(AS_HEADER, "").strip()
+        if acting:
+            if not USERNAME.match(acting):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Bad {AS_HEADER} username")
+            person = Actor(acting, "member")
+            request.state.actor = person
+            use(person)
         return
     people = getattr(request.app.state, "people", None)
     person = people.actor(token) if people is not None else None

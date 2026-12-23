@@ -40,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         identity.owner,
         app.state.hub_accounts.sponsor_of,
     )
+    app.state.directory.backfill_thumbs()
     app.state.mcp = McpServer(
         "Directory", __version__, tools.INSTRUCTIONS, tools.tools(app.state.directory),
         scopes=SCOPES,

@@ -1,8 +1,9 @@
 import { initials, type Contact } from "../api";
 
 /** A contact's photo, or their initials on a colored circle. */
-export function Avatar({ contact, size = 40 }: { contact: Pick<Contact, "name" | "photo">; size?: number }) {
-  if (contact.photo) return <img className="avatar" src={contact.photo} alt="" width={size} height={size} />;
+export function Avatar({ contact, size = 40 }: { contact: Pick<Contact, "name" | "photo"> & { linked?: Contact["linked"] }; size?: number }) {
+  const photo = contact.photo || contact.linked?.photo;
+  if (photo) return <img className="avatar" src={photo} alt="" width={size} height={size} />;
   return (
     <span className="avatar initials" style={{ width: size, height: size, fontSize: size * 0.4 }} aria-hidden>
       {initials(contact.name)}

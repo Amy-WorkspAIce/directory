@@ -10,9 +10,10 @@ import { ActivityView, BirthdaysView, DuplicatesView, ImportView } from "./views
 export type View = "mine" | "directory" | "birthdays" | "duplicates" | "import" | "activity";
 const VIEWS: View[] = ["mine", "directory", "birthdays", "duplicates", "import", "activity"];
 
-function parse(path: string): { view: View; contact: string | null } {
+function parse(path: string): { view: View; contact: string | null; member?: string } {
   const [, first = "", second = ""] = path.split("/");
   if (first === "c" && second) return { view: "mine", contact: second };
+  if (first === "member" && second) return { view: "directory", contact: null, member: decodeURIComponent(second) };
   return { view: (VIEWS as string[]).includes(first) ? (first as View) : "mine", contact: null };
 }
 
@@ -30,7 +31,7 @@ export type Ctx = {
 export function App({ signInError = "" }: { signInError?: string }) {
   const [key, setKey] = useState(getApiKey);
   const api = useMemo(() => new Api(key), [key]);
-  const [{ view, contact: first }] = useState(() => parse(location.pathname));
+  const [{ view, contact: first, member }] = useState(() => parse(location.pathname));
   const [current, setCurrent] = useState<View>(view);
   const [contact, setContact] = useState<string | null>(first);
   const [error, setError] = useState(signInError);
@@ -57,6 +58,23 @@ export function App({ signInError = "" }: { signInError?: string }) {
     if (!key) return;
     api.system().then(setSystem).catch(onError);
   }, [api, key, onError, changed]);
+
+  useEffect(() => {
+    if (!key || !member) return;
+    api
+      .people([member])
+      .then((found) => {
+        const card = found[member.toLowerCase()];
+        if (card) {
+          history.replaceState(null, "", `/c/${card.card}`);
+          setContact(card.card);
+        } else {
+          history.replaceState(null, "", "/directory");
+          setError(`${member} has no card you can see in the Directory.`);
+        }
+      })
+      .catch(onError);
+  }, [api, key, member, onError]);
 
   useEffect(() => {
     const onPop = () => {

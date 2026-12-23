@@ -3,7 +3,10 @@
 ``contacts.owner`` is the account a contact belongs to (``@owner`` for the install's owner and
 the app key). ``visibility`` is 'private' (only the owner, and Amy when she helps them) or
 'public' (everyone signed in to the install sees it in the Directory). ``member`` is set on the
-one card each person has about themselves, made when they first sign in.
+one card each person has about themselves, made when they first sign in. ``linked`` ties a
+contact in someone's own address book to a member's card ("this is Kim"), so Kim's public
+details show on it and stay current. ``thumb`` is a small copy of the photo for lists of people
+in other apps.
 
 Each ``contact_fields`` row is one detail (an email, a phone, an organization and role, an
 address, a birthday, a link). ``public`` says whether it shows to others when the contact is
@@ -30,6 +33,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     tags TEXT NOT NULL DEFAULT '[]',
     visibility TEXT NOT NULL DEFAULT 'private',
     member TEXT,
+    linked TEXT,
+    thumb TEXT NOT NULL DEFAULT '',
     search TEXT NOT NULL DEFAULT '',
     search_public TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL,
@@ -95,6 +100,11 @@ class Database:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            have = {r[1] for r in db.execute("PRAGMA table_info(contacts)")}
+            for col, kind in (("linked", "TEXT"), ("thumb", "TEXT NOT NULL DEFAULT ''")):
+                if col not in have:
+                    db.execute(f"ALTER TABLE contacts ADD COLUMN {col} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS contacts_linked ON contacts(linked)")
 
     @contextmanager
     def connect(self):

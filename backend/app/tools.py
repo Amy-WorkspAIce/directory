@@ -18,7 +18,10 @@ INSTRUCTIONS = (
     "When they give you someone's details, save them (add_contact, or update_contact for someone "
     "already there) rather than only remembering them in chat. Everything you add is private; "
     "make a contact public, or a detail public, only when the person asks. Never share a private "
-    "detail of someone else's contact: you only see public details of other people's contacts."
+    "detail of someone else's contact: you only see public details of other people's contacts. "
+    "Usernames in other apps (assignees, @mentions, comment authors) are members: who_is gives "
+    "their own card. When one of the person's contacts is someone on this install, link_contact "
+    "ties it to their card so their details stay current."
 )
 
 CONTACT = {"type": "string", "description": "The contact's id or exact name"}
@@ -175,6 +178,29 @@ def tools(directory: Directory) -> list[McpTool]:
             for b in found
         )
 
+    def who_is(args: dict) -> str:
+        names = [n.strip().lstrip("@") for n in str(args.get("usernames") or "").split(",")]
+        found = directory.people([n for n in names if n])
+        lines = []
+        for n in [n for n in names if n]:
+            p = found.get(n.lower())
+            lines.append(
+                f"- @{n}: {p['name']}"
+                + (f" ({p['title']})" if p["title"] else "")
+                + f", card id {p['card']}"
+                if p
+                else f"- @{n}: no card you can see"
+            )
+        return "\n".join(lines) or "Name at least one username."
+
+    def link_contact(args: dict) -> str:
+        c = resolve(str(args.get("contact") or ""), edit=True)
+        user = str(args.get("username") or "").strip().lstrip("@") or None
+        out = directory.link(c["id"], user)
+        if out["linked"]:
+            return f"Linked {c['name']} to @{out['linked']['username']}'s own card."
+        return f"{c['name']} is no longer linked to a member's card."
+
     def delete_contact(args: dict) -> str:
         c = resolve(str(args.get("contact") or ""), edit=True)
         directory.delete(c["id"])
@@ -253,6 +279,19 @@ def tools(directory: Directory) -> list[McpTool]:
                          "description": "; ".join(f"{k}: {v[0]}" for k, v in RELATIONS.items())},  # fmt: skip
             },
             ["from", "to", "type"],
+        ),
+        McpTool(
+            "who_is", "Who is a member",
+            "Names, roles and card ids for usernames seen in other apps (comma-separated).",
+            run(who_is), {"usernames": {"type": "string"}}, ["usernames"], read_only=True,
+        ),
+        McpTool(
+            "link_contact", "Link a contact to a member's card",
+            "Tie one of the person's contacts to the own card of someone on this install, so "
+            "their public details show on it and stay current. Empty username unlinks.",
+            run(link_contact),
+            {"contact": CONTACT, "username": {"type": "string"}},
+            ["contact"],
         ),
         McpTool(
             "delete_contact", "Delete a contact",

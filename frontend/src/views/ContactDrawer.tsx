@@ -29,7 +29,14 @@ const VALUE_HINT: Record<Kind, string> = {
 };
 
 function draftOf(c: ContactDetail): Draft {
-  return { name: c.name, photo: c.photo, notes: c.notes, tags: c.tags.join(", "), visibility: c.visibility, fields: c.fields.map((f) => ({ ...f })) };
+  return {
+    name: c.name,
+    photo: c.photo,
+    notes: c.notes,
+    tags: c.tags.join(", "),
+    visibility: c.visibility,
+    fields: c.fields.filter((f) => !f.from_card).map((f) => ({ ...f })),
+  };
 }
 
 /** One contact: editable if it's mine, read-only (with Copy to my contacts) if it's someone else's. */
@@ -125,7 +132,19 @@ export function ContactDrawer({ ctx, id, onClose, onOpen }: { ctx: Ctx; id: stri
         ) : !isNew && !contact ? (
           <p className="muted">Loading…</p>
         ) : editable ? (
-          <Editor ctx={ctx} contact={contact} draft={draft} set={set} />
+          <>
+            <Editor ctx={ctx} contact={contact} draft={draft} set={set} />
+            {contact?.mine && !contact.member && (
+              <MemberLink
+                ctx={ctx}
+                contact={contact}
+                onChange={(c) => {
+                  setContact(c);
+                  setDraft(draftOf(c));
+                }}
+              />
+            )}
+          </>
         ) : (
           <Viewer contact={contact!} />
         )}
@@ -236,12 +255,16 @@ function Editor({ ctx, contact, draft, set }: { ctx: Ctx; contact: ContactDetail
     <div className="drawer-body">
       {contact?.you && (
         <p className="notice small">
-          <Icon name="user" /> This is your own card. It's in the Directory so people on this install can find you; choose what to share below.
+          <Icon name="user" /> This is your own card: the profile people on this install see, here and wherever your name shows in other apps. Choose what to
+          share below.
+          {contact.fields.length === 0 && contact.name.toLowerCase() === (contact.member ?? "") && !contact.photo && (
+            <> It only has your username so far: add your name, a photo and how to reach you.</>
+          )}
         </p>
       )}
       <div className="contact-head">
         <button className="avatar-button" title="Change photo" onClick={() => fileRef.current?.click()}>
-          <Avatar contact={{ name: draft.name || "?", photo: draft.photo }} size={72} />
+          <Avatar contact={{ name: draft.name || "?", photo: draft.photo || contact?.linked?.photo || "" }} size={72} />
         </button>
         <input
           ref={fileRef}
@@ -340,6 +363,103 @@ function Editor({ ctx, contact, draft, set }: { ctx: Ctx; contact: ContactDetail
         </p>
       )}
     </div>
+  );
+}
+
+function MemberLink({ ctx, contact, onChange }: { ctx: Ctx; contact: ContactDetail; onChange: (c: ContactDetail) => void }) {
+  const { api, onError, open, touch } = ctx;
+  const [picking, setPicking] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<Contact[]>([]);
+  const fromCard = contact.fields.filter((f) => f.from_card);
+
+  useEffect(() => {
+    if (!picking || !q.trim()) {
+      setFound([]);
+      return;
+    }
+    const t = setTimeout(() => api.contacts("directory", q).then((cs) => setFound(cs.filter((c) => c.member && !c.you).slice(0, 8))).catch(onError), 150);
+    return () => clearTimeout(t);
+  }, [api, onError, picking, q]);
+
+  const link = (username: string | null) =>
+    api
+      .link(contact.id, username)
+      .then((c) => {
+        onChange(c);
+        touch();
+        setPicking(false);
+        setQ("");
+      })
+      .catch(onError);
+
+  if (contact.linked)
+    return (
+      <section className="member-link">
+        <h3 className="label">From {contact.linked.name}'s own card</h3>
+        <p className="small muted">
+          This contact is @{contact.linked.username} on this install. What they share on their card shows here and stays current; your own details above stay
+          yours.
+        </p>
+        {fromCard.length > 0 && (
+          <dl className="details-list">
+            {fromCard.map((f, i) => (
+              <div key={f.id ?? i}>
+                <dt className="label">
+                  {KIND_LABELS[f.kind]}
+                  {f.label && f.kind !== "org" ? ` · ${f.label}` : ""}
+                </dt>
+                <dd>
+                  <Value field={f} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="row">
+          <button className="link small" onClick={() => open(contact.linked!.card)}>
+            <Icon name="user" /> Open their card
+          </button>
+          <button className="link small" onClick={() => void link(null)}>
+            <Icon name="close" /> Unlink
+          </button>
+        </div>
+      </section>
+    );
+
+  return (
+    <section className="member-link">
+      {contact.member_match && !picking && (
+        <p className="notice small">
+          <Icon name="users" /> This looks like <strong>{contact.member_match.name}</strong> (@{contact.member_match.username}) on this install:{" "}
+          {contact.member_match.why}.{" "}
+          <button className="link small" onClick={() => void link(contact.member_match!.username)}>
+            Link to their card
+          </button>
+        </p>
+      )}
+      {picking ? (
+        <div className="link-form">
+          <input type="search" autoFocus placeholder="Find someone on this install…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <ul className="links">
+            {found.map((c) => (
+              <li key={c.id}>
+                <button className="link" onClick={() => void link(c.member)}>
+                  {c.name} <span className="faint">@{c.member}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button className="link small" onClick={() => setPicking(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button className="link small" onClick={() => setPicking(true)}>
+          <Icon name="link" /> This is someone on this install…
+        </button>
+      )}
+    </section>
   );
 }
 

@@ -58,9 +58,11 @@ export function BirthdaysView({ ctx }: { ctx: Ctx }) {
 export function DuplicatesView({ ctx }: { ctx: Ctx }) {
   const { api, onError, changed, open, touch } = ctx;
   const [list, setList] = useState<Duplicate[] | null>(null);
+  const [members, setMembers] = useState<Awaited<ReturnType<typeof api.memberMatches>>>([]);
 
   useEffect(() => {
     api.duplicates().then(setList).catch(onError);
+    api.memberMatches().then(setMembers).catch(onError);
   }, [api, onError, changed]);
 
   const act = (p: Promise<unknown>) => p.then(touch).catch(onError);
@@ -101,6 +103,40 @@ export function DuplicatesView({ ctx }: { ctx: Ctx }) {
             </li>
           ))}
         </ul>
+      )}
+      {members.length > 0 && (
+        <>
+          <h2>People on this install</h2>
+          <p className="muted small intro">
+            These contacts look like someone with an account here. Linking keeps your contact and shows what they share on their own card, kept current.
+          </p>
+          <ul className="dups">
+            {members.map((m) => (
+              <li key={m.contact.id} className="card">
+                <p>
+                  <button className="link" onClick={() => open(m.contact.id)}>
+                    {m.contact.name}
+                  </button>{" "}
+                  looks like{" "}
+                  <button className="link" onClick={() => open(m.member.card)}>
+                    {m.member.name}
+                  </button>{" "}
+                  <span className="small muted">
+                    (@{m.member.username}, {m.member.why})
+                  </span>
+                </p>
+                <div className="row">
+                  <button className="secondary" onClick={() => void act(api.link(m.contact.id, m.member.username))}>
+                    Link to their card
+                  </button>
+                  <button className="link" onClick={() => void act(api.notDuplicate(m.contact.id, m.member.card))}>
+                    They're different people
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

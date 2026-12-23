@@ -42,4 +42,4 @@ def test_amy_saves_and_finds_contacts_for_the_person(client):
 def test_directory_only_bots_see_only_the_directory_tools(client):
     person(client, "alex", "admin")
     reader = Mcp(client, bot(client, "Reader", ["directory:read"]))
-    assert reader.names() == {"search_directory"}
+    assert reader.names() == {"search_directory", "who_is"}
