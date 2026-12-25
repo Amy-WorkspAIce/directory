@@ -19,7 +19,7 @@ people up and to keep their details when you tell her them.
 - Only the owner changes a contact. Anyone can **Copy to my contacts** to keep their own
   version of a public one.
 
-## Sync with your phone (v0.5)
+## Sync with your phone (v0.6)
 
 Directory speaks CardDAV, so iPhone and Mac Contacts, Android (with DAVx5) and Thunderbird
 keep your contacts in step both ways (AMY-200). In **Settings > Phone sync** make an app
