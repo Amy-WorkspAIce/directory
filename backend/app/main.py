@@ -8,6 +8,7 @@ from amy_common.dav import DavStore, dav_router
 from amy_common.hub_accounts import HubAccounts
 from amy_common.mcp import McpServer
 from amy_common.people import People
+from amy_common.search import search_router
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
@@ -20,6 +21,7 @@ from app.db import Database
 from app.directory import Directory
 from app.immich import Immich
 from app.scopes import SCOPES
+from app.search_api import finder
 from app.security import load_or_create_api_key, require_api_key
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -60,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes.public)
     app.include_router(app.state.people.router(on_deleted=_on_deleted(app)))
     app.include_router(routes.router)
+    app.include_router(search_router("Directory", finder(app.state.directory), require_api_key))
     app.include_router(app.state.hub_accounts.router(require_api_key))
     app.include_router(routes.mcp)
     app.state.dav = DavStore(settings.data_dir / "dav.db")

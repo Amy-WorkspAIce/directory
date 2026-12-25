@@ -10,6 +10,7 @@
   "data": "/data",
   "key_env": "AMY_API_KEY",
   "mcp": "/mcp",
+  "search": "/api/search",
   "provides": {
     "directory": {
       "key_env": "AMY_API_KEY"
