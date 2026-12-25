@@ -73,6 +73,7 @@ your username and that app password. Never your hub password.
   `contacts:read` and `contacts:write` (the contacts of the admin who sponsors the bot).
   Brain uses the main key with `X-Amy-As: <username>` to keep each person's contact details in
   their own contacts.
+- **Home**: its one search box finds your contacts (and public ones) with their photo or Immich face, and My day shows this week's birthdays, served by Directory itself (`/api/my-day`). Pictures for lists come from `/api/contacts/{id}/face/small`.
 - When an account is deleted in the hub, its contacts and card go too.
 
 ## Install

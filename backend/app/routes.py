@@ -8,7 +8,7 @@ from amy_common.identity import current
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app import __version__
+from app import __version__, search_api
 from app.directory import RELATIONS, Directory, DirectoryError
 from app.immich import Immich, ImmichError, as_photo
 from app.security import require_api_key
@@ -436,6 +436,25 @@ async def contact_face(request: Request, contact_id: str) -> Response:
         owner = _run(d.mine)
         return _picture(*await _irun(_immich(request).image(owner, "person", c["immich_id"])))
     raise HTTPException(404, f"There's no picture of {c['name']}.")
+
+
+@router.get("/contacts/{contact_id}/face/small")
+async def contact_face_small(request: Request, contact_id: str) -> Response:
+    """A small square picture of a contact, for lists such as Home's search and My day."""
+    c = _run(_dir(request).get, contact_id)
+    head, _, data = (c.get("thumb") or "").partition(",")
+    if head.startswith("data:image/") and head.endswith(";base64"):
+        try:
+            return _picture(base64.b64decode(data, validate=True), head[5:].split(";")[0])
+        except (binascii.Error, ValueError):
+            pass
+    return await contact_face(request, contact_id)
+
+
+@router.get("/my-day")
+async def my_day(request: Request) -> dict:
+    """Home's My day card: birthdays this week (AMY-236)."""
+    return _run(search_api.my_day, _dir(request))
 
 
 class ImmichPhotoIn(BaseModel):

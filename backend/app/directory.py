@@ -53,6 +53,13 @@ READ_SCOPES = {"contacts:read", "contacts:write"}
 THUMB = 96
 
 
+def face_path(c: dict) -> str:
+    """Where Home can load a small picture of the contact (AMY-241): their photo, or the Immich
+    face of the person they're linked to; "" when there's none."""
+    linked = (c.get("immich") or {}).get("type") == "person"
+    return f"/api/contacts/{c['id']}/face/small" if c.get("photo") or linked else ""
+
+
 def thumbnail(photo: str) -> str:
     """A small square JPEG of a photo, as a data URL, for lists of people; '' if it can't."""
     if not photo:
@@ -753,7 +760,8 @@ class Directory:
                 gap = (day - today).days
                 if gap <= days:
                     out.append(
-                        {"contact": {"id": c["id"], "name": c["name"], "photo": c["photo"], "mine": c["mine"]},
+                        {"contact": {"id": c["id"], "name": c["name"], "photo": c["photo"], "mine": c["mine"],
+                                     "image": face_path(c)},
                          "date": day.isoformat(), "in_days": gap, "age": age}
                     )  # fmt: skip
                 break
