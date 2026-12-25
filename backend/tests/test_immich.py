@@ -319,3 +319,29 @@ def test_amy_finds_photos_and_links_a_face_by_name(client):
     other = new_contact(client, alex, "Laur")
     text, err = amy.call("link_immich", contact=other)
     assert not err and "pick one of: Lauren, Laurence Fox" in text
+
+
+def test_an_immich_name_that_rebinds_to_the_network_is_never_reached(client, monkeypatch):
+    import asyncio
+
+    from app.immich import ImmichError
+
+    answers = iter([["93.184.215.14"]] + [["192.168.50.132"]] * 5)
+
+    async def resolve(self, host, port, **kw):
+        return [(2, 1, 6, "", (a, port)) for a in next(answers)]
+
+    monkeypatch.setattr("asyncio.base_events.BaseEventLoop.getaddrinfo", resolve)
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.host, request.headers["host"]))
+        return httpx.Response(200, json={"id": "u", "name": "Alex", "email": "a@x"})
+
+    immich = client.app.state.immich
+    immich.transport = httpx.MockTransport(handler)
+    asyncio.run(immich._call("https://photos.example", "k", "GET", "/api/users/me"))
+    assert seen == [("93.184.215.14", "photos.example")]
+    with pytest.raises(ImmichError, match="inside your network"):
+        asyncio.run(immich._call("https://photos.example", "k", "GET", "/api/users/me"))
+    assert len(seen) == 1

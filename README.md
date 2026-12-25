@@ -83,7 +83,9 @@ data in `/data`. Open it from Home or the hub, and you're signed in.
 
 Directory won't reach into your own network unless an admin allows the host: in Directory's
 **Settings → Hosts inside your network** (for a home Immich, e.g. `192.168.1.10`), or with the
-optional install setting `AMY_DIRECTORY_ALLOW_HOSTS` (comma-separated).
+suite-wide install setting `AMY_FETCH_ALLOW_HOSTS` (comma-separated; the older
+`AMY_DIRECTORY_ALLOW_HOSTS` still works). Immich is reached with the suite's one safe fetch: the
+name is resolved once and the connection pinned to the address that was checked.
 
 ## Develop
 

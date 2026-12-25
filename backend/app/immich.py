@@ -7,26 +7,26 @@ Immich. A contact is linked to an Immich **person** (the faces Immich recognises
 show up by themselves) or to an **album**.
 
 The address is typed by a person, so the server must not be used to reach into its own network:
-only http(s), no redirects, size and time limits, and the host must resolve to public internet
-addresses unless an admin allows the host, in Directory's Settings or with
-``AMY_DIRECTORY_ALLOW_HOSTS``. A home Immich is inside the network, so it needs allowing. One
-shared safe fetch for every app is AMY-191.
+it's reached with the suite's one safe fetch (``amy_common.fetch``, AMY-191): only http(s), no
+redirects, size and time limits, and the name resolved once and pinned to the public address
+that was checked, unless an admin allows the host, in Directory's Settings or with
+``AMY_FETCH_ALLOW_HOSTS`` (or the older ``AMY_DIRECTORY_ALLOW_HOSTS``). A home Immich is inside
+the network, so it needs allowing.
 """
 
-import asyncio
 import base64
 import io
-import ipaddress
 import json
 import re
-import socket
 import sqlite3
 import time
 from contextlib import contextmanager
+from json import dumps
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from amy_common.fetch import Allow, FetchError, safe_fetch
 
 SECONDS = 10
 MAX_JSON = 8 << 20
@@ -58,26 +58,6 @@ class ImmichError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
-
-
-def allowed(host: str, allow: set[str]) -> bool:
-    host = host.lower().rstrip(".")
-    return any(host == a or host.endswith("." + a) for a in allow)
-
-
-async def public_only(host: str, port: int) -> None:
-    """Refuse a host that resolves to anything but public internet addresses."""
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise ImmichError(f"Couldn't find {host}.") from exc
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if not ip.is_global or ip.is_multicast:
-            raise ImmichError(
-                f"{host} is inside your network, so Directory won't reach it until an admin "
-                f"allows {host} in Directory's Settings."
-            )
 
 
 def clean_url(url: str) -> str:
@@ -202,47 +182,51 @@ class Immich:
             raise ImmichError("Connect your Immich first, under Settings.", 409)
         return row
 
-    async def _check(self, url: str) -> None:
-        parts = urlsplit(url)
-        if not allowed(parts.hostname or "", self.allow):
-            port = parts.port or (443 if parts.scheme == "https" else 80)
-            await public_only(parts.hostname or "", port)
-
     async def _call(self, base: str, key: str, method: str, path: str, *, image: bool = False,
-                    **kw) -> tuple[bytes, str]:  # fmt: skip
-        await self._check(base)
+                    params: dict | None = None,
+                    json: dict | None = None) -> tuple[bytes, str]:  # fmt: skip
         limit = MAX_IMAGE if image else MAX_JSON
         headers = {"x-api-key": key, "Accept": "image/*" if image else "application/json"}
+        content = None
+        if json is not None:
+            content = dumps(json).encode()
+            headers["Content-Type"] = "application/json"
+        url = str(httpx.URL(base + path, params=params))
+        host = urlsplit(base).hostname or base
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=SECONDS) as http:
-                async with http.stream(method, base + path, headers=headers,
-                                       follow_redirects=False, **kw) as resp:  # fmt: skip
-                    if resp.status_code in (401, 403):
-                        raise ImmichError(
-                            "Immich didn't accept the API key. Make a new one in Immich "
-                            "(Account settings → API keys) and connect again.",
-                            502,
-                        )
-                    if resp.status_code == 404:
-                        raise ImmichError("Immich doesn't have that any more.", 404)
-                    if 300 <= resp.status_code < 400:
-                        raise ImmichError(
-                            "Immich's address redirects somewhere else. Use the address you "
-                            "open Immich at, as it appears after it loads.",
-                            502,
-                        )
-                    if resp.status_code >= 400:
-                        raise ImmichError(f"Immich answered {resp.status_code}.", 502)
-                    body = bytearray()
-                    async for chunk in resp.aiter_bytes():
-                        body += chunk
-                        if len(body) > limit:
-                            raise ImmichError("Immich sent more than Directory will take.", 502)
-                    return bytes(body), resp.headers.get("content-type", "")
-        except httpx.HTTPError as exc:
+                resp = await safe_fetch(url, http=http, allow=Allow.parse(self.allow),
+                                        method=method, headers=headers, content=content,
+                                        follow_redirects=False, max_bytes=limit,
+                                        timeout=SECONDS, who="Directory")  # fmt: skip
+        except FetchError as exc:
+            if "inside your network" in str(exc):
+                raise ImmichError(
+                    f"{host} is inside your network, so Directory won't reach it until an admin "
+                    f"allows {host} in Directory's Settings."
+                ) from exc
+            if "more than" in str(exc):
+                raise ImmichError("Immich sent more than Directory will take.", 502) from exc
+            if "Couldn't find" in str(exc):
+                raise ImmichError(str(exc)) from exc
+            raise ImmichError(f"Couldn't reach Immich at {base} ({exc}).", 502) from exc
+        if resp.status in (401, 403):
             raise ImmichError(
-                f"Couldn't reach Immich at {base} ({exc.__class__.__name__}).", 502
-            ) from exc
+                "Immich didn't accept the API key. Make a new one in Immich "
+                "(Account settings → API keys) and connect again.",
+                502,
+            )
+        if resp.status == 404:
+            raise ImmichError("Immich doesn't have that any more.", 404)
+        if 300 <= resp.status < 400:
+            raise ImmichError(
+                "Immich's address redirects somewhere else. Use the address you "
+                "open Immich at, as it appears after it loads.",
+                502,
+            )
+        if resp.status >= 400:
+            raise ImmichError(f"Immich answered {resp.status}.", 502)
+        return resp.content, resp.headers.get("content-type", "")
 
     async def _json(self, owner: str, method: str, path: str, **kw):
         row = self._need(owner)

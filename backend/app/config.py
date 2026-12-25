@@ -1,5 +1,6 @@
 """Runtime configuration, read from environment variables prefixed with ``AMY_``."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,12 +19,10 @@ class Settings(BaseSettings):
     static_dir: Path = Path("/app/static")
 
     def allow_hosts(self) -> set[str]:
-        """Hosts inside the network that a person's Immich address may point at."""
-        return {
-            h.strip().lower().rstrip(".")
-            for h in self.directory_allow_hosts.split(",")
-            if h.strip()
-        }
+        """Hosts inside the network that a person's Immich address may point at: the suite's
+        ``AMY_FETCH_ALLOW_HOSTS`` plus the older ``AMY_DIRECTORY_ALLOW_HOSTS``."""
+        entries = f"{os.environ.get('AMY_FETCH_ALLOW_HOSTS', '')},{self.directory_allow_hosts}"
+        return {h.strip().lower().rstrip(".") for h in entries.split(",") if h.strip()}
 
 
 @lru_cache
