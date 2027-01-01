@@ -66,9 +66,9 @@ def test_vcard_keeps_other_details():
                     {"kind": "other", "label": "nickname", "value": "Kimmy"}]}  # fmt: skip
     back = parse_vcards(to_vcard(c, sync=True))[0]
     assert back["notes"] == "Likes tea"
-    assert {(f["label"], f["value"]) for f in back["fields"]} == {
-        ("Signal", "@kim"),
-        ("nickname", "Kimmy"),
+    assert {(f["kind"], f["label"], f["value"]) for f in back["fields"]} == {
+        ("other", "Signal", "@kim"),
+        ("nickname", "", "Kimmy"),
     }
     assert "NOTE:Signal: @kim" in to_vcard(c)
 

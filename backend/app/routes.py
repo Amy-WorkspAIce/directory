@@ -12,7 +12,7 @@ from app import __version__, search_api
 from app.directory import RELATIONS, Directory, DirectoryError
 from app.immich import Immich, ImmichError, as_photo
 from app.security import require_api_key
-from app.vcard import parse_csv, parse_vcards, to_vcard
+from app.vcard import parse_csv, parse_vcards, to_csv, to_vcard
 
 public = APIRouter()
 router = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
@@ -59,8 +59,21 @@ class FieldIn(BaseModel):
     public: bool | None = None
 
 
+class NamesIn(BaseModel):
+    prefix: str | None = Field(default=None, max_length=100)
+    given: str | None = Field(default=None, max_length=100)
+    middle: str | None = Field(default=None, max_length=100)
+    family: str | None = Field(default=None, max_length=100)
+    suffix: str | None = Field(default=None, max_length=100)
+    phonetic_given: str | None = Field(default=None, max_length=100)
+    phonetic_middle: str | None = Field(default=None, max_length=100)
+    phonetic_family: str | None = Field(default=None, max_length=100)
+
+
 class ContactIn(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(default="", max_length=200)
+    names: NamesIn | None = None
+    name_auto: bool | None = None
     fields: list[FieldIn] = Field(default_factory=list, max_length=100)
     notes: str = Field(default="", max_length=20000)
     tags: list[str] = Field(default_factory=list, max_length=20)
@@ -70,6 +83,8 @@ class ContactIn(BaseModel):
 
 class ContactPatch(BaseModel):
     name: str | None = Field(default=None, max_length=200)
+    names: NamesIn | None = None
+    name_auto: bool | None = None
     fields: list[FieldIn] | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=20000)
     tags: list[str] | None = Field(default=None, max_length=20)
@@ -103,6 +118,12 @@ async def create(request: Request, body: ContactIn) -> dict:
     return _run(_dir(request).create, body.model_dump())
 
 
+@router.get("/contacts/removed")
+async def removed(request: Request, ids: str = "") -> dict:
+    """Which of these contacts were deleted (and whether as "not a person")."""
+    return {"removed": _run(_dir(request).removed, [i for i in ids.split(",") if i])}
+
+
 @router.get("/contacts/{contact_id}")
 async def contact(request: Request, contact_id: str) -> dict:
     return _run(_dir(request).detail, contact_id)
@@ -117,9 +138,20 @@ async def update(request: Request, contact_id: str, body: ContactPatch) -> dict:
 
 
 @router.delete("/contacts/{contact_id}", status_code=204)
-async def delete(request: Request, contact_id: str) -> Response:
-    _run(_dir(request).delete, contact_id)
-    return Response(status_code=204)
+async def delete(request: Request, contact_id: str, not_person: bool = False) -> Response:
+    """Delete a contact. ``not_person`` says it isn't a person at all, which Brain reads so it
+    stops treating them as one. The ``X-Activity-Id`` header is the change, for undoing it."""
+    activity_id = _run(_dir(request).delete, contact_id, not_person)
+    return Response(status_code=204, headers={"X-Activity-Id": activity_id})
+
+
+@router.get("/contacts.csv")
+async def contacts_csv(request: Request, where: Where = "mine") -> Response:
+    found = _run(_dir(request).find, "", where)
+    return Response(
+        to_csv(found), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="contacts.csv"'},
+    )  # fmt: skip
 
 
 @router.post("/contacts/{contact_id}/copy", status_code=201)

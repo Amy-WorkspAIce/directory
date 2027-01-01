@@ -90,12 +90,16 @@ export function DuplicatesView({ ctx }: { ctx: Ctx }) {
                 <span className="small muted">({d.why})</span>
               </p>
               <div className="row">
-                <button className="secondary" onClick={() => void act(api.merge(d.b.id, d.a.id))}>
-                  Keep {d.a.name}
-                </button>
-                <button className="secondary" onClick={() => void act(api.merge(d.a.id, d.b.id))}>
-                  Keep {d.b.name}
-                </button>
+                {!d.b.you && (
+                  <button className="secondary" onClick={() => void act(api.merge(d.b.id, d.a.id))}>
+                    {d.a.you ? `It's me: merge into my card` : `Keep ${d.a.name}`}
+                  </button>
+                )}
+                {!d.a.you && (
+                  <button className="secondary" onClick={() => void act(api.merge(d.a.id, d.b.id))}>
+                    {d.b.you ? `It's me: merge into my card` : `Keep ${d.b.name}`}
+                  </button>
+                )}
                 <button className="link" onClick={() => void act(api.notDuplicate(d.a.id, d.b.id))}>
                   They're different people
                 </button>

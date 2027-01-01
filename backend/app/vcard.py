@@ -1,7 +1,9 @@
 """vCard (.vcf, versions 2.1, 3.0 and 4.0) and CSV in, vCard 3.0 out.
 
 ``parse_vcards`` and ``parse_csv`` turn a file into contacts shaped like the API's input
-(``name``, ``fields``, ``notes``, ``tags``, ``photo``). CSV headers from Google Contacts,
+(``name``, ``names``, ``fields``, ``notes``, ``tags``, ``photo``). Name parts travel as ``N``,
+nicknames as ``NICKNAME``, how to say the name as the phone apps' ``X-PHONETIC-*`` and previous
+names as ``X-MAIDENNAME`` (Apple) or ``X-AMY-PREVIOUS-NAME``. CSV headers from Google Contacts,
 Outlook and plain spreadsheets ("Name", "Email", "Phone", "Company"...) are recognised.
 """
 
@@ -11,9 +13,13 @@ import io
 import quopri
 import re
 
+from app import names as name_parts
+
 LABELS = {"cell": "mobile", "mobile": "mobile", "work": "work", "home": "home", "fax": "fax",
           "main": "main", "pager": "pager", "other": "other", "iphone": "mobile"}  # fmt: skip
 IGNORED_TYPES = {"internet", "pref", "voice", "x400", "msg", "text", "uri"}
+PHONETIC = {"X-PHONETIC-FIRST-NAME": "phonetic_given", "X-PHONETIC-MIDDLE-NAME": "phonetic_middle",
+            "X-PHONETIC-LAST-NAME": "phonetic_family"}  # fmt: skip
 
 
 def _unfold(text: str) -> list[str]:
@@ -114,7 +120,7 @@ def parse_vcards(text: str) -> list[dict]:
         name, params, value = parsed
         if name == "BEGIN" and value.strip().upper() == "VCARD":
             card = {"name": "", "n": "", "fields": [], "notes": [], "tags": [], "photo": "",
-                    "org": [], "title": []}  # fmt: skip
+                    "org": [], "title": [], "names": {}}  # fmt: skip
             continue
         if card is None:
             continue
@@ -128,7 +134,19 @@ def parse_vcards(text: str) -> list[dict]:
         elif name == "N":
             parts = [_unescape(p).strip() for p in _split(value, ";")] + [""] * 5
             family, given, middle, prefix, suffix = parts[:5]
+            card["names"] |= {"family": family, "given": given, "middle": middle,
+                              "prefix": prefix, "suffix": suffix}  # fmt: skip
             card["n"] = " ".join(p for p in (prefix, given, middle, family, suffix) if p)
+        elif name in PHONETIC:
+            card["names"][PHONETIC[name]] = _unescape(value).strip()
+        elif name == "NICKNAME":
+            for nick in _split(value, ","):
+                card["fields"].append({"kind": "nickname", "label": "", "value": _unescape(nick)})
+        elif name in ("X-MAIDENNAME", "X-AMY-PREVIOUS-NAME"):
+            label = "maiden" if name == "X-MAIDENNAME" else (params.get("X-LABEL") or [""])[0]
+            card["fields"].append(
+                {"kind": "previous_name", "label": label, "value": _unescape(value)}
+            )
         elif name == "ORG":
             card["org"].append(
                 ", ".join(p for p in (_unescape(x).strip() for x in _split(value, ";")) if p)
@@ -150,7 +168,7 @@ def parse_vcards(text: str) -> list[dict]:
             card["fields"].append({"kind": "birthday", "label": "", "value": value.strip()})
         elif name in ("URL", "X-SOCIALPROFILE"):
             card["fields"].append({"kind": "link", "label": label, "value": _unescape(value)})
-        elif name in ("NICKNAME", "IMPP", "X-AIM", "X-SKYPE"):
+        elif name in ("IMPP", "X-AIM", "X-SKYPE"):
             card["fields"].append(
                 {
                     "kind": "other",
@@ -181,6 +199,7 @@ def _finish(card: dict) -> dict:
             f["value"] = f["value"].strip()
     return {
         "name": card["name"] or card["n"],
+        "names": name_parts.clean(card["names"]),
         "fields": [f for f in fields if str(f["value"]).strip()],
         "notes": "\n\n".join(n for n in card["notes"] if n),
         "tags": card["tags"],
@@ -209,10 +228,15 @@ def to_vcard(c: dict, sync: bool = False) -> str:
     CardDAV: details with no vCard property go in X-AMY-OTHER, so they come back as details
     rather than notes when a phone sends the card back."""
     name = c["name"]
-    words = name.split()
-    family, given = (words[-1], " ".join(words[:-1])) if len(words) > 1 else (name, "")
-    lines = ["BEGIN:VCARD", "VERSION:3.0", f"UID:{c['id']}", f"FN:{_escape(name)}",
-             f"N:{_escape(family)};{_escape(given)};;;"]  # fmt: skip
+    parts = c.get("names") or {}
+    if not name_parts.has_parts(parts):
+        parts = name_parts.split(name) | {k: parts.get(k, "") for k in name_parts.PHONETIC}
+    n = ";".join(_escape(parts.get(k) or "") for k in ("family", "given", "middle", "prefix",
+                                                          "suffix"))  # fmt: skip
+    lines = ["BEGIN:VCARD", "VERSION:3.0", f"UID:{c['id']}", f"FN:{_escape(name)}", f"N:{n}"]
+    for prop, key in PHONETIC.items():
+        if parts.get(key):
+            lines.append(f"{prop}:{_escape(parts[key])}")
     for f in c["fields"]:
         kind, label, value = f["kind"], f["label"], f["value"]
         typ = (
@@ -234,8 +258,13 @@ def to_vcard(c: dict, sync: bool = False) -> str:
             lines.append(f"BDAY:{value}")
         elif kind == "link":
             lines.append(f"URL{typ}:{value}")
-        elif label == "nickname":
+        elif kind == "nickname" or (kind == "other" and label == "nickname"):
             lines.append(f"NICKNAME:{_escape(value)}")
+        elif kind == "previous_name" and label.casefold() == "maiden":
+            lines.append(f"X-MAIDENNAME:{_escape(value)}")
+        elif kind == "previous_name":
+            safe = re.sub(r'[";:,]', " ", label).strip()
+            lines.append(f'X-AMY-PREVIOUS-NAME;X-LABEL="{safe}":{_escape(value)}')
         elif sync:
             safe = re.sub(r'[";:,]', " ", label).strip()
             lines.append(f'X-AMY-OTHER;X-LABEL="{safe}":{_escape(value)}')
@@ -261,6 +290,40 @@ def _values(raw: str) -> list[str]:
     return [v.strip() for v in raw.split(" ::: ") if v.strip()]
 
 
+CSV_NAMES = {
+    "prefix": ("name prefix", "prefix", "title prefix"),
+    "given": ("first name", "given name"),
+    "middle": ("middle name", "additional name"),
+    "family": ("last name", "family name", "surname"),
+    "suffix": ("name suffix", "suffix"),
+    "phonetic_given": ("phonetic first name", "given name yomi", "yomi first name"),
+    "phonetic_middle": ("phonetic middle name", "additional name yomi"),
+    "phonetic_family": ("phonetic last name", "family name yomi", "yomi last name"),
+}
+
+
+def to_csv(contacts: list[dict]) -> str:
+    """Contacts as a CSV with Google Contacts' headers, name parts included."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Name", "Name Prefix", "First Name", "Middle Name", "Last Name", "Name Suffix",
+                "Phonetic First Name", "Phonetic Middle Name", "Phonetic Last Name", "Nickname",
+                "Maiden Name", "E-mail 1 - Value", "Phone 1 - Value", "Organization 1 - Name",
+                "Organization 1 - Title", "Birthday", "Notes"])  # fmt: skip
+    for c in contacts:
+        n = c.get("names") or {}
+
+        def values(kind: str, c=c) -> str:
+            return " ::: ".join(f["value"] for f in c["fields"] if f["kind"] == kind)
+
+        org = next((f for f in c["fields"] if f["kind"] == "org"), {"value": "", "label": ""})
+        maiden = " ::: ".join(f["value"] for f in c["fields"] if f["kind"] == "previous_name")
+        w.writerow([c["name"], *(n.get(k, "") for k in name_parts.COLUMNS), values("nickname"),
+                    maiden, values("email"), values("phone"), org["value"], org["label"],
+                    values("birthday"), c.get("notes") or ""])  # fmt: skip
+    return buf.getvalue()
+
+
 def parse_csv(text: str) -> list[dict]:
     """Contacts from a CSV export (Google, Outlook) or a simple spreadsheet."""
     rows = list(csv.DictReader(io.StringIO(text.lstrip("﻿"))))
@@ -268,11 +331,17 @@ def parse_csv(text: str) -> list[dict]:
     for row in rows:
         cells = {_key(k): (v or "").strip() for k, v in row.items() if k}
         name = cells.get("name") or cells.get("full name") or cells.get("display name") or ""
+        written = {key: next((cells[c] for c in columns if cells.get(c)), "")
+                   for key, columns in CSV_NAMES.items()}  # fmt: skip
         if not name:
-            parts = [cells.get(k, "") for k in ("first name", "given name", "middle name",
-                                                 "additional name", "last name", "family name")]  # fmt: skip
-            name = " ".join(p for p in parts if p)
+            name = name_parts.full(written)
         fields: list[dict] = []
+        for nick in _values(cells.get("nickname") or cells.get("nick name") or ""):
+            fields.append({"kind": "nickname", "label": "", "value": nick})
+        for key, label in (("maiden name", "maiden"), ("birth name", "birth"),
+                           ("previous name", ""), ("former name", "")):  # fmt: skip
+            if cells.get(key):
+                fields.append({"kind": "previous_name", "label": label, "value": cells[key]})
         notes = cells.get("notes") or cells.get("note") or ""
         tags: list[str] = []
         org = (
@@ -347,5 +416,6 @@ def parse_csv(text: str) -> list[dict]:
                 fields.append({"kind": "address", "label": "work" if prefix == "business" else prefix,
                                "value": ", ".join(p for p in parts if p)})  # fmt: skip
         if name or fields:
-            out.append({"name": name, "fields": fields, "notes": notes, "tags": tags, "photo": ""})
+            out.append({"name": name, "names": name_parts.clean(written), "fields": fields,
+                        "notes": notes, "tags": tags, "photo": ""})  # fmt: skip
     return out

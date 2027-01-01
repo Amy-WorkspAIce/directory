@@ -120,6 +120,7 @@ class DirectoryDav:
                 made = self.directory.create(
                     {
                         "name": name,
+                        "names": card["names"],
                         "fields": card["fields"],
                         "notes": card["notes"],
                         "tags": card["tags"],
@@ -133,7 +134,8 @@ class DirectoryDav:
                 f | {"public": public.get((f["kind"], same_value(f["kind"], f["value"])))}
                 for f in card["fields"]
             ]
-            patch = {"name": name, "fields": fields, "notes": card["notes"], "tags": card["tags"]}
+            patch = {"name": name, "names": card["names"], "fields": fields,
+                     "notes": card["notes"], "tags": card["tags"]}  # fmt: skip
             if photo is not None:
                 patch["photo"] = photo
             self.directory.update(existing["id"], patch)

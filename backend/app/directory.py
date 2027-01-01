@@ -29,12 +29,23 @@ from contextvars import ContextVar
 
 from amy_common.identity import current
 
+from app import names as name_parts
 from app.db import Database, new_id, now
 
 OWNER = "@owner"
-KINDS = ("email", "phone", "org", "address", "birthday", "link", "other")
+KINDS = (
+    "email",
+    "phone",
+    "org",
+    "address",
+    "birthday",
+    "link",
+    "nickname",
+    "previous_name",
+    "other",
+)
 PUBLIC_BY_DEFAULT = {"email", "org", "link"}
-MAX_VALUE = {"address": 1000, "other": 2000}
+MAX_VALUE = {"address": 1000, "other": 2000, "nickname": 200, "previous_name": 200}
 MAX_PHOTO = 400_000
 PHOTO = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$")
 RELATIONS = {
@@ -50,6 +61,7 @@ RELATIONS = {
     "introduced": ("introduced", "was introduced by"),
 }
 READ_SCOPES = {"contacts:read", "contacts:write"}
+GUESSED_BY = {"amy", "brain"}
 THUMB = 96
 
 
@@ -202,6 +214,18 @@ def _unique(fields: list[dict]) -> list[dict]:
     return out[:100]
 
 
+def _display_name(wanted: str | None, parts: dict, auto) -> tuple[str, int]:
+    """The display name and whether it follows the parts: it does when asked to (``auto``),
+    when no name is written, or when the written one is exactly what the parts spell."""
+    spelled = name_parts.full(parts)
+    written = " ".join((wanted or "").split())
+    if auto and spelled:
+        return spelled, 1
+    if not written:
+        return spelled, int(bool(spelled))
+    return written, int(bool(spelled) and written == spelled)
+
+
 class Directory:
     def __init__(
         self,
@@ -270,6 +294,8 @@ class Directory:
         out = {
             "id": c["id"],
             "name": c["name"],
+            "names": name_parts.of(c),
+            "name_auto": bool(c.get("name_auto")),
             "photo": c["photo"],
             "tags": json.loads(c["tags"]),
             "visibility": c["visibility"],
@@ -368,6 +394,8 @@ class Directory:
         )
         if moved:
             out["merged_from"] = contact_id
+        if out["mine"] and not name_parts.has_parts(out["names"]):
+            out["names_suggested"] = name_parts.split(c["name"])
         return out
 
     def merged(self, contact_id: str) -> str | None:
@@ -518,12 +546,14 @@ class Directory:
         return out
 
     def _search_text(
-        self, name: str, tags: list[str], fields: list[dict], notes: str
+        self, name: str, tags: list[str], fields: list[dict], notes: str, names: dict | None = None
     ) -> tuple[str, str]:
-        public = [name, *tags, *(f["value"] for f in fields if f["public"])]
+        parts = name_parts.search_words(names or {})
+        public = [name, *parts, *tags, *(f["value"] for f in fields if f["public"])]
         public += [f["label"] for f in fields if f["public"] and f["kind"] == "org"]
         everything = [
             name,
+            *parts,
             *tags,
             notes,
             *(f["value"] for f in fields),
@@ -544,7 +574,7 @@ class Directory:
             else:
                 replace = True
             search, search_public = self._search_text(
-                base["name"], json.loads(base["tags"]), fields, base["notes"]
+                base["name"], json.loads(base["tags"]), fields, base["notes"], name_parts.of(base)
             )
             row = base | {"id": contact_id, "search": search, "search_public": search_public}
             if "thumb" not in row or row["thumb"] is None:
@@ -577,13 +607,15 @@ class Directory:
 
     def create(self, data: dict, log: bool = True) -> dict:
         owner = self.mine()
-        self._check(data.get("name"), data.get("photo"), data.get("visibility"))
-        if not data.get("name"):
+        parts = name_parts.empty() | name_parts.clean(data.get("names"))
+        name, auto = _display_name(data.get("name"), parts, data.get("name_auto"))
+        self._check(name or None, data.get("photo"), data.get("visibility"))
+        if not name:
             raise DirectoryError("A contact needs a name.")
         cid = new_id()
-        name = " ".join(data["name"].split())
         t = now()
-        base = {
+        base = parts | {
+            "name_auto": auto,
             "owner": owner,
             "name": name,
             "sort_name": sort_name(name),
@@ -606,9 +638,22 @@ class Directory:
         self._check(patch.get("name"), patch.get("photo"), patch.get("visibility"))
         before = self.db.snapshot([contact_id])
         base = {k: v for k, v in c.items() if k not in ("id", "search", "search_public")}
-        if patch.get("name") is not None:
-            base["name"] = " ".join(patch["name"].split())
-            base["sort_name"] = sort_name(base["name"])
+        parts = name_parts.of(c) | name_parts.clean(patch.get("names"))
+        if (
+            patch.get("name") is not None
+            or patch.get("names") is not None
+            or patch.get("name_auto") is not None
+        ):
+            wanted = patch.get("name")
+            auto = patch.get("name_auto")
+            if wanted is None and auto is None and c.get("name_auto"):
+                auto = True
+            if wanted is None and not auto:
+                wanted = c["name"]
+            name, base["name_auto"] = _display_name(wanted, parts, auto)
+            if not name:
+                raise DirectoryError("A contact needs a name, or a given or family name.")
+            base |= parts | {"name": name, "sort_name": sort_name(name)}
         if patch.get("notes") is not None:
             base["notes"] = patch["notes"].strip()[:20000]
         if patch.get("tags") is not None:
@@ -674,7 +719,10 @@ class Directory:
         self.db.log(c["owner"], self.by(), "update", what, [contact_id], before)
         return self.detail(contact_id)
 
-    def delete(self, contact_id: str) -> None:
+    def delete(self, contact_id: str, not_person: bool = False) -> str:
+        """Delete one of my contacts (undoable). ``not_person`` says it isn't a person at all
+        (a character, a code name Brain took for one), so Brain stops treating it as one.
+        Returns the activity id, for undoing it from another app."""
         c = self.get(contact_id, edit=True)
         if c["member"]:
             raise DirectoryError(
@@ -682,7 +730,30 @@ class Directory:
             )
         before = self.db.snapshot([contact_id])
         self.db.run("DELETE FROM contacts WHERE id = ?", (contact_id,))
-        self.db.log(c["owner"], self.by(), "delete", f"Deleted {c['name']}", [contact_id], before)
+        what = f"Removed {c['name']}: not a person" if not_person else f"Deleted {c['name']}"
+        activity_id = self.db.log(c["owner"], self.by(), "delete", what, [contact_id], before)
+        self.db.run(
+            "INSERT OR REPLACE INTO removed_contacts (contact_id, owner, not_person, activity_id, "
+            "at) VALUES (?, ?, ?, ?, ?)",
+            (contact_id, c["owner"], int(not_person), activity_id, now()),
+        )
+        return activity_id
+
+    def removed(self, contact_ids: list[str]) -> dict[str, dict]:
+        """Which of these contacts of mine were deleted, and whether as "not a person"."""
+        ids = [i for i in dict.fromkeys(contact_ids) if i][:500]
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        rows = self.db.rows(
+            f"SELECT * FROM removed_contacts WHERE owner = ? AND contact_id IN ({marks})",  # noqa: S608
+            (self.mine(), *ids),
+        )
+        return {
+            r["contact_id"]: {"not_person": bool(r["not_person"]), "activity_id": r["activity_id"],
+                              "at": r["at"]}
+            for r in rows
+        }  # fmt: skip
 
     def copy(self, contact_id: str) -> dict:
         """Someone's public contact, copied into mine (its public details only), private."""
@@ -693,6 +764,7 @@ class Directory:
         return self.create(
             {
                 "name": shown["name"],
+                "names": shown["names"],
                 "photo": shown["photo"],
                 "tags": shown["tags"],
                 "fields": [f | {"public": False} for f in shown["fields"]],
@@ -769,13 +841,17 @@ class Directory:
 
     def duplicates(self, limit: int = 50) -> list[dict]:
         owner = self.mine()
-        rows = self.db.rows("SELECT id, name FROM contacts WHERE owner = ?", (owner,))
+        rows = self.db.rows(
+            "SELECT id, name, created_by, tags FROM contacts WHERE owner = ?", (owner,)
+        )
         fields = self.db.fields([r["id"] for r in rows])
         groups: dict[tuple, list[str]] = {}
         for r in rows:
             groups.setdefault(("name", fold(r["name"])), []).append(r["id"])
             for f in fields[r["id"]]:
-                if f["kind"] == "email":
+                if f["kind"] in ("nickname", "previous_name"):
+                    groups.setdefault(("name", fold(f["value"])), []).append(r["id"])
+                elif f["kind"] == "email":
                     groups.setdefault(("email", fold(f["value"])), []).append(r["id"])
                 elif f["kind"] == "phone" and len(digits(f["value"])) >= 7:
                     groups.setdefault(("phone", digits(f["value"])[-9:]), []).append(r["id"])
@@ -785,6 +861,16 @@ class Directory:
         }
         names = {r["id"]: r["name"] for r in rows}
         pairs: dict[tuple[str, str], str] = {}
+        own = self._own_card()
+        if own is not None and own["owner"] == owner:
+            for r in rows:
+                guessed = r["created_by"] in GUESSED_BY or '"Brain"' in (r.get("tags") or "")
+                if r["id"] != own["id"] and name_parts.may_be(
+                    r["name"], own["member"], own["name"], loose=guessed
+                ):
+                    key = tuple(sorted((r["id"], own["id"])))
+                    if key not in dismissed:
+                        pairs[key] = "may be you"
         for (why, value), ids in groups.items():
             ids = sorted(set(ids))
             for i, a in enumerate(ids):
@@ -792,11 +878,20 @@ class Directory:
                     if (a, b) not in dismissed:
                         pairs.setdefault((a, b), {"name": "same name", "email": f"both have {value}",
                                                   "phone": "same phone number"}[why])  # fmt: skip
+        yours = own["id"] if own is not None else None
         out = [
-            {"a": {"id": a, "name": names[a]}, "b": {"id": b, "name": names[b]}, "why": why}
+            {"a": {"id": a, "name": names[a], "you": a == yours},
+             "b": {"id": b, "name": names[b], "you": b == yours}, "why": why}
             for (a, b), why in pairs.items()
-        ]
+        ]  # fmt: skip
         return sorted(out, key=lambda d: fold(d["a"]["name"]))[:limit]
+
+    def _own_card(self) -> dict | None:
+        """The signed-in person's own card (the install owner's for the app key)."""
+        who = self.person() or (self.owner_name() if self.me() == OWNER else None)
+        if not who:
+            return None
+        return self.db.one("SELECT * FROM contacts WHERE member = ?", (who.lower(),))
 
     def not_duplicate(self, a: str, b: str) -> None:
         owner = self.mine()
@@ -828,6 +923,10 @@ class Directory:
         tags = json.loads(keep["tags"]) + json.loads(gone["tags"])
         base = {k: v for k, v in keep.items() if k not in ("id", "search", "search_public")}
         base |= {"notes": notes, "tags": json.dumps(clean_tags(tags)), "updated_at": now()}
+        if not name_parts.has_parts(name_parts.of(keep)) and not keep["member"]:
+            base |= {k: v for k, v in name_parts.of(gone).items() if v}
+        else:
+            base |= {k: gone[k] for k in name_parts.PHONETIC if gone.get(k) and not keep.get(k)}
         if not keep["photo"] and gone["photo"]:
             base["photo"], base["thumb"] = gone["photo"], None
         if gone["visibility"] == "public":
@@ -875,7 +974,9 @@ class Directory:
         changes: dict[str, dict] = {}
         problems: list[str] = []
         for item in items[:5000]:
-            name = " ".join(str(item.get("name") or "").split())[:200]
+            parts = name_parts.empty() | name_parts.clean(item.get("names"))
+            name, auto = _display_name(str(item.get("name") or ""), parts, None)
+            name = name[:200]
             fields = self._lenient(item.get("fields"), problems, name)
             name = (
                 name
@@ -893,7 +994,8 @@ class Directory:
                 photo = item.get("photo") or ""
                 if photo and (len(photo) > MAX_PHOTO or not PHOTO.match(photo)):
                     photo = ""
-                new[target] = {"name": name, "fields": [], "notes": "", "tags": [], "photo": photo}
+                new[target] = {"name": name, "fields": [], "notes": "", "tags": [], "photo": photo,
+                               "names": parts, "name_auto": auto}  # fmt: skip
                 by_name[fold(name)] = target
             for e in emails:
                 by_email.setdefault(e, target)
@@ -910,7 +1012,8 @@ class Directory:
         for cid, c in new.items():
             self._write(
                 cid,
-                {
+                c["names"] | {
+                    "name_auto": c["name_auto"],
                     "owner": owner, "name": c["name"], "sort_name": sort_name(c["name"]),
                     "photo": c["photo"], "notes": c["notes"], "tags": json.dumps(clean_tags(c["tags"])),
                     "visibility": visibility, "member": None, "created_by": by,
@@ -995,6 +1098,13 @@ class Directory:
         ids = json.loads(a["contact_ids"])
         self.db.restore(ids, json.loads(a["before"]))
         self.db.run("UPDATE activity SET undone = 1 WHERE id = ?", (activity_id,))
+        if ids:
+            marks = ",".join("?" * len(ids))
+            self.db.run(
+                f"DELETE FROM removed_contacts WHERE contact_id IN ({marks}) AND "  # noqa: S608
+                "contact_id IN (SELECT id FROM contacts)",
+                tuple(ids),
+            )
 
     def counts(self) -> dict:
         me = self.me()

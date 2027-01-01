@@ -51,13 +51,36 @@ export class AuthError extends Error {}
 
 export type Visibility = "private" | "public";
 export type Where = "all" | "mine" | "directory";
-export type Kind = "email" | "phone" | "org" | "address" | "birthday" | "link" | "other";
+export type Kind = "email" | "phone" | "org" | "address" | "birthday" | "link" | "nickname" | "previous_name" | "other";
+
+export const NAME_PARTS = ["prefix", "given", "middle", "family", "suffix"] as const;
+export const PHONETIC_PARTS = ["phonetic_given", "phonetic_middle", "phonetic_family"] as const;
+export type NamePart = (typeof NAME_PARTS)[number] | (typeof PHONETIC_PARTS)[number];
+export type Names = Record<NamePart, string>;
+export const NAME_LABELS: Record<NamePart, string> = {
+  prefix: "Prefix",
+  given: "First name",
+  middle: "Middle name",
+  family: "Last name",
+  suffix: "Suffix",
+  phonetic_given: "First name, as said",
+  phonetic_middle: "Middle name, as said",
+  phonetic_family: "Last name, as said",
+};
+
+/** The name the parts spell, as the server makes it: "Dr. Sam Lee Jr.". */
+export const fullName = (n: Names) =>
+  NAME_PARTS.map((k) => (n[k] ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
 
 export type Field = { id?: string; kind: Kind; label: string; value: string; public: boolean; from_card?: boolean };
 
 export type Contact = {
   id: string;
   name: string;
+  names: Names;
+  name_auto: boolean;
   photo: string;
   tags: string[];
   visibility: Visibility;
@@ -85,7 +108,12 @@ export type ImmichPhotos = { type: ImmichKind; name: string; open_url: string; p
 
 export type Relation = { id: string; type: string; label: string; other: { id: string; name: string } };
 export type MemberMatch = { username: string; card: string; name: string; why: string };
-export type ContactDetail = Contact & { relations: Relation[]; member_match: MemberMatch | null; immich_birthday?: string | null };
+export type ContactDetail = Contact & {
+  relations: Relation[];
+  member_match: MemberMatch | null;
+  immich_birthday?: string | null;
+  names_suggested?: Names;
+};
 export type PersonCard = { username: string; name: string; photo: string; card: string; title: string };
 export type RelationType = { id: string; label: string; reverse: string };
 export type SystemInfo = {
@@ -96,10 +124,19 @@ export type SystemInfo = {
   relations: RelationType[];
 };
 export type Birthday = { contact: { id: string; name: string; photo: string; mine: boolean }; date: string; in_days: number; age: number | null };
-export type Duplicate = { a: { id: string; name: string }; b: { id: string; name: string }; why: string };
+export type Duplicate = { a: { id: string; name: string; you?: boolean }; b: { id: string; name: string; you?: boolean }; why: string };
 export type Activity = { id: string; by: string; action: string; summary: string; at: number; undone: boolean };
 export type ImportResult = { created: number; updated: number; problems: string[] };
-export type NewContact = { name: string; fields?: Field[]; notes?: string; tags?: string[]; photo?: string; visibility?: Visibility };
+export type NewContact = {
+  name: string;
+  names?: Partial<Names>;
+  name_auto?: boolean;
+  fields?: Field[];
+  notes?: string;
+  tags?: string[];
+  photo?: string;
+  visibility?: Visibility;
+};
 
 export class Api {
   constructor(private key: string) {}
@@ -142,7 +179,7 @@ export class Api {
   contact = (id: string) => this.request<ContactDetail>(`/api/contacts/${id}`);
   create = (c: NewContact) => this.send<Contact>("/api/contacts", "POST", c);
   update = (id: string, patch: Partial<NewContact>) => this.send<ContactDetail>(`/api/contacts/${id}`, "PATCH", patch);
-  remove = (id: string) => this.send<void>(`/api/contacts/${id}`, "DELETE");
+  remove = (id: string, notPerson = false) => this.send<void>(`/api/contacts/${id}${notPerson ? "?not_person=true" : ""}`, "DELETE");
   copy = (id: string) => this.send<Contact>(`/api/contacts/${id}/copy`, "POST");
   relate = (from_id: string, to_id: string, type: string) =>
     this.send<ContactDetail>("/api/relations", "POST", { from_id, to_id, type });
@@ -200,6 +237,8 @@ export const KIND_LABELS: Record<Kind, string> = {
   address: "Address",
   birthday: "Birthday",
   link: "Link",
+  nickname: "Nickname",
+  previous_name: "Previous name",
   other: "Other",
 };
 

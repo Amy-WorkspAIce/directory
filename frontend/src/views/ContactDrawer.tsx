@@ -2,13 +2,29 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog } from "@amy-workspaice/suite/dialog";
 import type { Ctx } from "../App";
-import { birthdayText, KIND_LABELS, PUBLIC_BY_DEFAULT, type Contact, type ContactDetail, type Field, type Kind, type Visibility } from "../api";
+import {
+  birthdayText,
+  fullName,
+  KIND_LABELS,
+  NAME_LABELS,
+  NAME_PARTS,
+  PHONETIC_PARTS,
+  PUBLIC_BY_DEFAULT,
+  type Contact,
+  type ContactDetail,
+  type Field,
+  type Kind,
+  type NamePart,
+  type Names,
+  type Visibility,
+} from "../api";
 import { Avatar, resizePhoto } from "./common";
 import { ImmichSection } from "./Immich";
 
-type Draft = { name: string; photo: string; notes: string; tags: string; visibility: Visibility; fields: Field[] };
+type Draft = { name: string; names: Names; nameAuto: boolean; photo: string; notes: string; tags: string; visibility: Visibility; fields: Field[] };
 
-const EMPTY: Draft = { name: "", photo: "", notes: "", tags: "", visibility: "private", fields: [] };
+const NO_NAMES = Object.fromEntries([...NAME_PARTS, ...PHONETIC_PARTS].map((k) => [k, ""])) as Names;
+const EMPTY: Draft = { name: "", names: NO_NAMES, nameAuto: true, photo: "", notes: "", tags: "", visibility: "private", fields: [] };
 const KINDS = Object.keys(KIND_LABELS) as Kind[];
 const LABEL_HINT: Record<Kind, string> = {
   email: "work, home…",
@@ -17,6 +33,8 @@ const LABEL_HINT: Record<Kind, string> = {
   address: "home, work…",
   birthday: "",
   link: "website, LinkedIn…",
+  nickname: "",
+  previous_name: "maiden, birth, former…",
   other: "What it is",
 };
 const VALUE_HINT: Record<Kind, string> = {
@@ -26,12 +44,16 @@ const VALUE_HINT: Record<Kind, string> = {
   address: "Street, city, postcode, country",
   birthday: "YYYY-MM-DD, or MM-DD",
   link: "https://…",
+  nickname: "What people call them",
+  previous_name: "The name they had before",
   other: "",
 };
 
 function draftOf(c: ContactDetail): Draft {
   return {
     name: c.name,
+    names: { ...NO_NAMES, ...c.names },
+    nameAuto: c.name_auto,
     photo: c.photo,
     notes: c.notes,
     tags: c.tags.join(", "),
@@ -71,12 +93,19 @@ export function ContactDrawer({ ctx, id, onClose, onOpen }: { ctx: Ctx; id: stri
 
   const editable = isNew || !!contact?.can_edit;
   const dirty = isNew ? draft.name.trim() !== "" : !!contact && JSON.stringify(draftOf(contact)) !== JSON.stringify(draft);
-  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const set = (patch: Partial<Draft>) =>
+    setDraft((d) => {
+      const next = { ...d, ...patch };
+      if (patch.names && next.nameAuto) next.name = fullName(next.names) || next.name;
+      return next;
+    });
 
   const save = async () => {
     setSaving(true);
     const body = {
       name: draft.name.trim(),
+      names: draft.names,
+      name_auto: draft.nameAuto && !!fullName(draft.names),
       photo: draft.photo,
       notes: draft.notes,
       tags: draft.tags.split(",").map((t) => t.trim()).filter(Boolean),
@@ -101,12 +130,21 @@ export function ContactDrawer({ ctx, id, onClose, onOpen }: { ctx: Ctx; id: stri
     }
   };
 
-  const remove = async () => {
+  const remove = async (notPerson = false) => {
     if (!contact) return;
-    const ok = await confirmDialog({ title: `Delete ${contact.name}?`, text: "You can undo this in Activity.", ok: "Delete", danger: true });
+    const ok = await confirmDialog(
+      notPerson
+        ? {
+            title: `${contact.name} isn't a person?`,
+            text: "It's removed from your contacts, and Brain stops treating it as a person. You can undo this in Activity.",
+            ok: "Not a person",
+            danger: true,
+          }
+        : { title: `Delete ${contact.name}?`, text: "You can undo this in Activity.", ok: "Delete", danger: true },
+    );
     if (!ok) return;
     try {
-      await api.remove(contact.id);
+      await api.remove(contact.id, notPerson);
       touch();
       onClose();
     } catch (e) {
@@ -191,10 +229,14 @@ export function ContactDrawer({ ctx, id, onClose, onOpen }: { ctx: Ctx; id: stri
             goSettings={() => ctx.go("settings")}
           />
         )}
+        {contact?.mine && !contact.member && <SameAs ctx={ctx} contact={contact} onMerged={onOpen} />}
         {contact?.mine && !contact.member && (
           <div className="danger-zone">
             <button className="link danger" onClick={() => void remove()}>
               <Icon name="trash" /> Delete contact
+            </button>
+            <button className="link danger" title="A character, a code name or anything else that was taken for a person" onClick={() => void remove(true)}>
+              <Icon name="close" /> Not a person
             </button>
           </div>
         )}
@@ -290,7 +332,14 @@ function Editor({ ctx, contact, draft, set }: { ctx: Ctx; contact: ContactDetail
           }}
         />
         <div className="grow">
-          <input className="title-input" placeholder="Name" aria-label="Name" autoFocus={!contact} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+          <input
+            className="title-input"
+            placeholder="Name"
+            aria-label="Display name"
+            autoFocus={!contact}
+            value={draft.name}
+            onChange={(e) => set({ name: e.target.value, nameAuto: e.target.value === fullName(draft.names) && !!e.target.value })}
+          />
           {draft.photo && (
             <button className="link small" onClick={() => set({ photo: "" })}>
               Remove photo
@@ -298,6 +347,7 @@ function Editor({ ctx, contact, draft, set }: { ctx: Ctx; contact: ContactDetail
           )}
         </div>
       </div>
+      <NameParts draft={draft} set={set} suggested={contact?.names_suggested} />
 
       <fieldset className="visibility">
         <legend className="label">Who sees it</legend>
@@ -559,6 +609,118 @@ function Relations({ ctx, contact, onChange, onOpen }: { ctx: Ctx; contact: Cont
           <Icon name="link" /> Add a relationship
         </button>
       )}
+    </section>
+  );
+}
+
+/** The name in parts (first, middle, last…) and how to say it. The display name above follows
+ * the parts until you write one of your own. */
+function NameParts({ draft, set, suggested }: { draft: Draft; set: (p: Partial<Draft>) => void; suggested?: Names }) {
+  const filled = [...NAME_PARTS, ...PHONETIC_PARTS].some((k) => draft.names[k]);
+  const [open, setOpen] = useState(filled);
+  const [sayOpen, setSayOpen] = useState(PHONETIC_PARTS.some((k) => draft.names[k]));
+  const spelled = fullName(draft.names);
+  const part = (k: NamePart) => (
+    <label key={k} className="field">
+      <span className="label">{NAME_LABELS[k]}</span>
+      <input value={draft.names[k]} onChange={(e) => set({ names: { ...draft.names, [k]: e.target.value } })} />
+    </label>
+  );
+  if (!open)
+    return (
+      <button
+        className="link small"
+        onClick={() => {
+          if (!filled && suggested) set({ names: { ...draft.names, ...suggested }, nameAuto: fullName(suggested) === draft.name });
+          setOpen(true);
+        }}
+      >
+        <Icon name="edit" /> First, middle and last name…
+      </button>
+    );
+  return (
+    <fieldset className="name-parts">
+      <legend className="label">Name</legend>
+      <div className="name-grid">{NAME_PARTS.map(part)}</div>
+      {spelled && spelled !== draft.name && (
+        <button className="link small" onClick={() => set({ name: spelled, nameAuto: true })}>
+          Show as “{spelled}”
+        </button>
+      )}
+      {draft.nameAuto && spelled && <p className="small faint">The display name follows these parts.</p>}
+      {sayOpen ? (
+        <div className="name-grid">{PHONETIC_PARTS.map(part)}</div>
+      ) : (
+        <button className="link small" onClick={() => setSayOpen(true)}>
+          How to say it…
+        </button>
+      )}
+      <p className="small faint">Nicknames and previous names are details below, so each can be shared or kept private.</p>
+    </fieldset>
+  );
+}
+
+/** "Mark as a duplicate of…": pick who this really is (your own card included) and merge. */
+function SameAs({ ctx, contact, onMerged }: { ctx: Ctx; contact: ContactDetail; onMerged: (id: string) => void }) {
+  const { api, onError, touch } = ctx;
+  const [picking, setPicking] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<Contact[]>([]);
+
+  useEffect(() => {
+    if (!picking) return;
+    const t = setTimeout(
+      () =>
+        api
+          .contacts("mine", q)
+          .then((cs) => setFound(cs.filter((c) => c.id !== contact.id).sort((a, b) => Number(b.you) - Number(a.you)).slice(0, 8)))
+          .catch(onError),
+      150,
+    );
+    return () => clearTimeout(t);
+  }, [api, contact.id, onError, picking, q]);
+
+  const merge = async (into: Contact) => {
+    const ok = await confirmDialog({
+      title: `Merge ${contact.name} into ${into.you ? "your own card" : into.name}?`,
+      text: "Its details, tags, notes and relationships move over, and Brain keeps them as one person. You can undo this in Activity.",
+      ok: "Merge",
+    });
+    if (!ok) return;
+    try {
+      const kept = await api.merge(contact.id, into.id);
+      touch();
+      onMerged(kept.id);
+    } catch (e) {
+      onError(e);
+    }
+  };
+
+  if (!picking)
+    return (
+      <div className="same-as">
+        <button className="secondary" onClick={() => setPicking(true)}>
+          <Icon name="group" /> Mark as a duplicate of…
+        </button>
+      </div>
+    );
+  return (
+    <section className="same-as">
+      <h3 className="label">Who is {contact.name} really?</h3>
+      <input autoFocus placeholder="Search your contacts" value={q} onChange={(e) => setQ(e.target.value)} />
+      <ul className="pick-list">
+        {found.map((c) => (
+          <li key={c.id}>
+            <button className="link" onClick={() => void merge(c)}>
+              {c.you ? `You (${c.name})` : c.name}
+            </button>
+          </li>
+        ))}
+        {found.length === 0 && <li className="small muted">No one matches.</li>}
+      </ul>
+      <button className="link small" onClick={() => setPicking(false)}>
+        Cancel
+      </button>
     </section>
   );
 }

@@ -60,9 +60,22 @@ your username and that app password. Never your hub password.
   Amy can find someone's newest photos and link a contact to their Immich face by name, and other
   apps (Brain) ask Directory for a contact's face (`GET /api/contacts/{id}/face`) rather than
   holding your Immich key.
+- **Names in parts** (v0.10): first, middle and last name, prefix ("Dr."), suffix ("Jr."),
+  how to say each, and any number of nicknames and previous names (maiden, birth, former),
+  each shared or private like other details. The display name follows the parts until you
+  write your own. They go in and out of vCard (`N`, `NICKNAME`, `X-PHONETIC-*`,
+  `X-MAIDENNAME`), CardDAV and CSV (`GET /api/contacts.csv`, Google's columns), and search
+  finds every part.
+- **Only real people** (v0.10): **Not a person** removes a contact that isn't one (a
+  character, a code name Brain took for a person) and tells Brain, which keeps it as a thing
+  and never adds it again; undo in either app undoes both. `GET /api/contacts/removed?ids=`
+  says why contacts went. Brain is the source of truth about who people are; Directory keeps
+  their names and contact details for people (ADR-0022).
 - **Birthdays** coming up, from your contacts and the Directory.
-- **Duplicates**: contacts sharing a name, email or phone. Merge keeps every detail, tag, note
-  and relationship of both; or mark them as different people.
+- **Duplicates**: contacts sharing a name, nickname, email or phone, and contacts that may be
+  you under another name ("Alexjvan", "Alex J. Van" for alexjvan). Merge keeps every detail,
+  tag, note and relationship of both; or mark them as different people. **Mark as a duplicate
+  of…** on any contact merges it into the one you pick, your own card included.
 - **Import** .vcf (vCard 2.1, 3.0, 4.0, from phones, Google, Outlook and Apple Contacts) and
   .csv (Google and Outlook exports, or a simple sheet). Someone you already have (same email,
   or same name) gets the new details instead of a second copy.
@@ -70,7 +83,8 @@ your username and that app password. Never your hub password.
 - **Activity** with **Undo** for every change, by you or by Amy. An import is one step.
 - **Amy** (through the AI Platform, which the hub connects automatically): `search_contacts`,
   `search_directory`, `read_contact`, `who_is`, `upcoming_birthdays`, `add_contact`,
-  `update_contact`, `link_contact`, `relate_contacts`, `delete_contact`. What she adds is private unless you ask.
+  `update_contact` (with name parts), `link_contact`, `relate_contacts`, `merge_contacts`,
+  `delete_contact` (or "not a person"). What she adds is private unless you ask.
 - **Bots** (hub service accounts) get scopes: `directory:read` (only the public Directory),
   `contacts:read` and `contacts:write` (the contacts of the admin who sponsors the bot).
   Brain uses the main key with `X-Amy-As: <username>` to keep each person's contact details in

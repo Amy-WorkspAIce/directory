@@ -13,6 +13,11 @@ Each ``contact_fields`` row is one detail (an email, a phone, an organization an
 address, a birthday, a link). ``public`` says whether it shows to others when the contact is
 public, so a card can share an email and keep the phone private.
 
+``prefix``, ``given``, ``middle``, ``family``, ``suffix`` and the ``phonetic_*`` columns are the
+parts of the contact's name (AMY-253); ``name`` is the display name, kept in step with the parts
+while ``name_auto`` is 1. ``removed_contacts`` remembers contacts deleted by their owner, and
+whether they said it wasn't a person at all, so Brain can tell why one it knew went away.
+
 ``activity`` keeps a snapshot of what a change touched before it happened, so it can be undone.
 """
 
@@ -22,6 +27,8 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+from app.names import COLUMNS as NAME_COLUMNS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS contacts (
@@ -86,6 +93,13 @@ CREATE TABLE IF NOT EXISTS activity (
     undone INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS activity_by_owner ON activity(owner, at);
+CREATE TABLE IF NOT EXISTS removed_contacts (
+    contact_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    not_person INTEGER NOT NULL DEFAULT 0,
+    activity_id TEXT,
+    at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS merged_into (
     old_id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
@@ -117,10 +131,16 @@ class Database:
                 ("immich_type", "TEXT"),
                 ("immich_id", "TEXT"),
                 ("immich_name", "TEXT"),
+                *((col, "TEXT NOT NULL DEFAULT ''") for col in NAME_COLUMNS),
+                ("name_auto", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if col not in have:
                     db.execute(f"ALTER TABLE contacts ADD COLUMN {col} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS contacts_linked ON contacts(linked)")
+            db.execute(
+                "UPDATE contact_fields SET kind = 'nickname', label = '' "
+                "WHERE kind = 'other' AND lower(label) = 'nickname'"
+            )
 
     @contextmanager
     def connect(self):

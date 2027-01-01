@@ -8,6 +8,7 @@ import inspect
 
 from amy_common.mcp import McpTool, ToolFailed
 
+from app import names as name_parts
 from app.directory import KINDS, RELATIONS, Directory, DirectoryError, as_amy, fold
 from app.immich import Immich, ImmichError
 
@@ -45,6 +46,15 @@ FIELDS = {
         },
         "required": ["kind", "value"],
     },
+}
+
+
+NAMES = {
+    "type": "object",
+    "description": "The name in parts, only as the person gave them (never guessed): prefix, "
+    "given, middle, family, suffix, and how to say them (phonetic_given, phonetic_middle, "
+    "phonetic_family). Nicknames and previous names are fields.",
+    "properties": {k: {"type": "string"} for k in name_parts.COLUMNS},
 }
 
 
@@ -110,6 +120,9 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
     def read_contact(args: dict) -> str:
         c = directory.detail(resolve(str(args.get("contact") or ""))["id"])
         out = [line(c)]
+        parts = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in c["names"].items() if v)
+        if parts:
+            out.append(f"  name parts: {parts}")
         for f in c["fields"]:
             label = f" ({f['label']})" if f["label"] else ""
             private = (
@@ -135,6 +148,7 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
         c = directory.create(
             {
                 "name": name,
+                "names": args.get("names") or None,
                 "fields": args.get("fields") or [],
                 "notes": str(args.get("notes") or ""),
                 "tags": args.get("tags") or [],
@@ -150,6 +164,8 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
         patch: dict = {}
         if args.get("name"):
             patch["name"] = str(args["name"])
+        if args.get("names"):
+            patch["names"] = dict(args["names"])
         if args.get("notes") is not None:
             patch["notes"] = str(args["notes"])
         if args.get("add_notes"):
@@ -244,8 +260,14 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
 
     def delete_contact(args: dict) -> str:
         c = resolve(str(args.get("contact") or ""), edit=True)
-        directory.delete(c["id"])
+        directory.delete(c["id"], bool(args.get("not_person")))
         return f"Deleted {c['name']}. The person can undo it in Directory's Activity."
+
+    def merge_contacts(args: dict) -> str:
+        gone = resolve(str(args.get("duplicate") or ""), edit=True)
+        keep = resolve(str(args.get("into") or ""), edit=True)
+        out = directory.merge(gone["id"], keep["id"])
+        return f"Merged {gone['name']} into {out['name']}. The person can undo it in Activity."
 
     return [
         McpTool(
@@ -282,6 +304,7 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
             run(add_contact),
             {
                 "name": {"type": "string"},
+                "names": NAMES,
                 "fields": FIELDS,
                 "notes": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -301,6 +324,7 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
                 "remove": {"type": "array", "items": {"type": "string"},
                            "description": "Values of details to remove"},  # fmt: skip
                 "name": {"type": "string"},
+                "names": NAMES,
                 "notes": {"type": "string", "description": "Replaces the notes"},
                 "add_notes": {"type": "string", "description": "Added to the notes"},
                 "tags": {"type": "array", "items": {"type": "string"}, "description": "Replaces the tags"},
@@ -352,7 +376,18 @@ def tools(directory: Directory, immich: Immich | None = None) -> list[McpTool]:
         ),
         McpTool(
             "delete_contact", "Delete a contact",
-            "Delete one of the person's contacts (they can undo it). Only when they ask.",
-            run(delete_contact), {"contact": CONTACT}, ["contact"], destructive=True,
+            "Delete one of the person's contacts (they can undo it). Only when they ask. "
+            "not_person: it isn't a person at all (a character, a code name), so Brain stops "
+            "treating it as one.",
+            run(delete_contact), {"contact": CONTACT, "not_person": {"type": "boolean"}},
+            ["contact"], destructive=True,
+        ),
+        McpTool(
+            "merge_contacts", "Mark a contact as a duplicate",
+            "Fold a duplicate contact into the one to keep (their own card included): details, "
+            "tags, notes and relationships move over. Only when the person says they're the "
+            "same. Undoable.",
+            run(merge_contacts), {"duplicate": CONTACT, "into": CONTACT},
+            ["duplicate", "into"], destructive=True,
         ),
     ]  # fmt: skip
