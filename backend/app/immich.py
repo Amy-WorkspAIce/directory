@@ -1,10 +1,12 @@
 """A person's own Immich (self-hosted photos), so a contact can show photos of them (AMY-211).
 
-Immich isn't part of the suite: people who already run it connect it here with its address and
-an API key they make in Immich. The key belongs to that person, is kept on the server, and is
-never sent back. Every request uses it, so Directory only ever sees what that person can see in
-Immich. A contact is linked to an Immich **person** (the faces Immich recognises, so new photos
-show up by themselves) or to an **album**.
+Immich isn't part of the suite. An admin links it once in the Admin Dashboard (Settings → Linked
+services, AMY-252): the hub then gives Directory its address (``AMY_IMMICH_URL``) and lets it
+reach that host. Each person connects with an API key they make in Immich. Without a linked
+Immich, each person types the address too, as before. The key belongs to that person, is kept
+on the server, and is never sent back. Every request uses it, so Directory only ever sees what
+that person can see in Immich. A contact is linked to an Immich **person** (the faces Immich
+recognises, so new photos show up by themselves) or to an **album**.
 
 The address is typed by a person, so the server must not be used to reach into its own network:
 it's reached with the suite's one safe fetch (``amy_common.fetch``, AMY-191): only http(s), no
@@ -16,7 +18,9 @@ the network, so it needs allowing.
 
 import base64
 import io
+import ipaddress
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -28,6 +32,7 @@ from urllib.parse import urlsplit
 import httpx
 from amy_common.fetch import Allow, FetchError, safe_fetch
 
+log = logging.getLogger(__name__)
 SECONDS = 10
 MAX_JSON = 8 << 20
 MAX_IMAGE = 8 << 20
@@ -51,6 +56,7 @@ CREATE TABLE IF NOT EXISTS allowed_hosts (
     added_at REAL NOT NULL
 );
 """
+LOCAL_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 HOST = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$|^[0-9a-f:.]+$")
 
 
@@ -58,6 +64,28 @@ class ImmichError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+def is_local(host: str) -> bool:
+    """Whether ``host`` means this container: inside Docker, localhost is never the server."""
+    h = host.lower().strip("[]").rstrip(".")
+    if h in LOCAL_NAMES or h.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_unspecified
+
+
+LOCAL_HINT = (
+    "localhost means Directory's own container here, not your server, so Immich can never be "
+    "reached at it. Use the address you open Immich at from another computer, such as "
+    "http://192.168.1.10:2283, or ask an admin to link Immich in the Admin Dashboard (Settings → "
+    "Linked services)."
+)
 
 
 def clean_url(url: str) -> str:
@@ -71,6 +99,8 @@ def clean_url(url: str) -> str:
         raise ImmichError("Immich's address starts with http:// or https://.")
     if parts.username or parts.password:
         raise ImmichError("Leave the user name and password out of the address.")
+    if is_local(parts.hostname):
+        raise ImmichError(LOCAL_HINT)
     path = parts.path.rstrip("/")
     for tail in ("/api", "/photos", "/people", "/albums", "/explore", "/search", "/auth/login"):
         if tail in path:
@@ -104,9 +134,15 @@ def as_photo(raw: bytes) -> str:
 
 
 class Immich:
-    def __init__(self, path: Path, allow: set[str]):
+    def __init__(self, path: Path, allow: set[str], linked_url: str | None = None):
         self.path = path
         self.env_allow = allow
+        self.linked_url: str | None = None
+        if linked_url:
+            try:
+                self.linked_url = clean_url(linked_url)
+            except ImmichError as exc:
+                log.warning("Ignoring the linked Immich address: %s", exc)
         self.transport: httpx.AsyncBaseTransport | None = None
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
@@ -128,7 +164,12 @@ class Immich:
         the ones admins allowed in Settings."""
         with self.connect() as db:
             saved = {r[0] for r in db.execute("SELECT host FROM allowed_hosts")}
-        return self.env_allow | saved
+        linked = {(urlsplit(self.linked_url).hostname or "").lower()} if self.linked_url else set()
+        return self.env_allow | saved | (linked - {""})
+
+    def base(self, row: dict) -> str:
+        """Where a person's Immich is: the one the admin linked, else the address they typed."""
+        return self.linked_url or row["url"]
 
     def hosts(self) -> dict:
         with self.connect() as db:
@@ -167,11 +208,12 @@ class Immich:
 
     def status(self, owner: str) -> dict:
         row = self._row(owner)
+        linked = {"linked": bool(self.linked_url), "linked_url": self.linked_url or ""}
         if row is None:
-            return {"connected": False}
-        return {
+            return {"connected": False} | linked
+        return linked | {
             "connected": True,
-            "url": row["url"],
+            "url": self.base(row),
             "user": row["user_name"] or row["user_email"],
             "connected_at": row["connected_at"],
         }
@@ -209,6 +251,8 @@ class Immich:
                 raise ImmichError("Immich sent more than Directory will take.", 502) from exc
             if "Couldn't find" in str(exc):
                 raise ImmichError(str(exc)) from exc
+            if is_local(host):
+                raise ImmichError(LOCAL_HINT, 502) from exc
             raise ImmichError(f"Couldn't reach Immich at {base} ({exc}).", 502) from exc
         if resp.status in (401, 403):
             raise ImmichError(
@@ -230,15 +274,18 @@ class Immich:
 
     async def _json(self, owner: str, method: str, path: str, **kw):
         row = self._need(owner)
-        raw, _ = await self._call(row["url"], row["api_key"], method, path, **kw)
+        raw, _ = await self._call(self.base(row), row["api_key"], method, path, **kw)
         try:
             return json.loads(raw)
         except ValueError as exc:
             raise ImmichError("Immich sent something Directory couldn't read.", 502) from exc
 
     async def connect_account(self, owner: str, url: str, api_key: str) -> dict:
-        """Check the address and key against Immich, then keep them for this person."""
-        base = clean_url(url)
+        """Check the address and key against Immich, then keep them for this person. With a
+        linked Immich, its address is used and ``url`` is ignored."""
+        if not self.linked_url and not url.strip():
+            raise ImmichError("Type the address you open Immich at.")
+        base = self.linked_url or clean_url(url)
         key = api_key.strip()
         if not key or len(key) > 200 or any(c.isspace() for c in key):
             raise ImmichError("Paste the API key Immich showed when you made it.")
@@ -270,7 +317,7 @@ class Immich:
         row = self._row(owner)
         if row is None:
             return ""
-        return f"{row['url']}/{PAGES[kind]}/{ref}"
+        return f"{self.base(row)}/{PAGES[kind]}/{ref}"
 
     async def people(self, owner: str, q: str = "") -> list[dict]:
         """Named people Immich recognised, best match for ``q`` first."""
@@ -346,7 +393,7 @@ class Immich:
         else:
             path = f"/api/assets/{ref}/thumbnail"
             params = {"size": size if size in ("thumbnail", "preview") else "thumbnail"}
-        raw, kind_ = await self._call(row["url"], row["api_key"], "GET", path, image=True,
+        raw, kind_ = await self._call(self.base(row), row["api_key"], "GET", path, image=True,
                                       params=params)  # fmt: skip
         media = kind_.split(";")[0].strip().lower()
         if media not in ("image/jpeg", "image/png", "image/webp", "image/gif"):

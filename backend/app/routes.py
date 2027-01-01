@@ -297,7 +297,7 @@ def _picture(raw: bytes, media: str) -> Response:
 
 
 class ImmichIn(BaseModel):
-    url: str = Field(min_length=1, max_length=500)
+    url: str = Field(default="", max_length=500)
     api_key: str = Field(min_length=1, max_length=200)
 
 

@@ -50,8 +50,10 @@ your username and that app password. Never your hub password.
   and on the Duplicates page. `/member/<username>` opens a person's card.
 - **People in every app**: Tasks, Docs and the other apps show members' names and photos from
   their cards (public cards only), and clicking one opens it here.
-- **Photos from Immich**: if you run [Immich](https://immich.app), connect it under Settings
-  with its address and an API key you make in Immich. Then link a contact to a person Immich
+- **Photos from Immich**: if you run [Immich](https://immich.app), an admin links it once in
+  the Admin Dashboard (**Settings → Linked services**, hub 0.33+), and each person connects it
+  under Settings with an API key they make in Immich. Without a linked Immich, each person also
+  types its address (never `localhost`: inside Docker that's Directory's own container). Then link a contact to a person Immich
   recognises (it suggests one by name) or to an album: their newest photos show on the contact,
   one click makes one their photo, and a birthday Immich knows can be added. Only you see them;
   Directory uses your own key, which stays on the server and is never shown again.
@@ -81,7 +83,8 @@ your username and that app password. Never your hub password.
 From the hub's Admin Dashboard: **Apps → Directory → Install**. It runs on port 8560 with its
 data in `/data`. Open it from Home or the hub, and you're signed in.
 
-Directory won't reach into your own network unless an admin allows the host: in Directory's
+A linked Immich's host is allowed by the hub automatically. Otherwise Directory won't reach
+into your own network unless an admin allows the host: in Directory's
 **Settings → Hosts inside your network** (for a home Immich, e.g. `192.168.1.10`), or with the
 suite-wide install setting `AMY_FETCH_ALLOW_HOSTS` (comma-separated; the older
 `AMY_DIRECTORY_ALLOW_HOSTS` still works). Immich is reached with the suite's one safe fetch: the

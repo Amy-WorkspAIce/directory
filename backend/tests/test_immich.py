@@ -126,14 +126,14 @@ def test_connect_checks_the_key_and_never_sends_it_back(client):
 def test_an_address_inside_the_network_needs_an_admin_to_allow_it(client):
     alex = person(client, "alex", "admin")
     r = client.put(
-        "/api/immich", json={"url": "http://127.0.0.1:2283", "api_key": KEY}, headers=alex
+        "/api/immich", json={"url": "http://192.168.1.20:2283", "api_key": KEY}, headers=alex
     )
     assert r.status_code == 400
-    assert "allows 127.0.0.1 in Directory's Settings" in r.json()["detail"]
+    assert "allows 192.168.1.20 in Directory's Settings" in r.json()["detail"]
 
     kim = person(client, "kim")
     assert client.get("/api/immich", headers=kim).json()["can_allow"] is False
-    hosts = {"hosts": ["http://127.0.0.1:2283/photos", "nas.local", "nas.local"]}
+    hosts = {"hosts": ["http://192.168.1.20:2283/photos", "nas.local", "nas.local"]}
     assert client.put("/api/immich/hosts", json=hosts, headers=kim).status_code == 403
     helper = bot(client, "helper", ["contacts:read", "contacts:write"], sponsor="alex")
     assert client.put("/api/immich/hosts", json=hosts, headers=helper).status_code == 403
@@ -143,11 +143,49 @@ def test_an_address_inside_the_network_needs_an_admin_to_allow_it(client):
     status = client.get("/api/immich", headers=alex).json()
     assert status["can_allow"] is True and status["hosts"]["from_setting"] == ["immich.test"]
     r = client.put("/api/immich/hosts", json=hosts, headers=alex)
-    assert r.json() == {"saved": ["127.0.0.1", "nas.local"], "from_setting": ["immich.test"]}
+    assert r.json() == {"saved": ["192.168.1.20", "nas.local"], "from_setting": ["immich.test"]}
     r = client.put(
-        "/api/immich", json={"url": "http://127.0.0.1:2283", "api_key": KEY}, headers=kim
+        "/api/immich", json={"url": "http://192.168.1.20:2283", "api_key": KEY}, headers=kim
     )
     assert r.status_code == 200, r.text
+
+
+def test_localhost_is_refused_with_what_to_use_instead(client):
+    alex = person(client, "alex", "admin")
+    for url in ("http://localhost:2283", "127.0.0.1:2283", "http://[::1]:2283"):
+        r = client.put("/api/immich", json={"url": url, "api_key": KEY}, headers=alex)
+        assert r.status_code == 400, url
+        assert "Directory's own container" in r.json()["detail"]
+        assert "Linked services" in r.json()["detail"]
+
+
+def test_a_linked_immich_is_used_for_everyone(tmp_path, immich):
+    settings = Settings(
+        data_dir=tmp_path, api_key="test-key", hub_secret=SECRET,
+        static_dir=tmp_path / "no-static", immich_url="http://photos.lan:2283",
+    )  # fmt: skip
+    with TestClient(create_app(settings)) as c:
+        c.app.state.immich.transport = httpx.MockTransport(immich)
+        alex = person(c, "alex", "admin")
+        status = c.get("/api/immich", headers=alex).json()
+        assert status["linked"] and status["linked_url"] == "http://photos.lan:2283"
+        r = c.put("/api/immich", json={"api_key": KEY}, headers=alex)
+        assert r.status_code == 200, r.text
+        assert r.json()["url"] == "http://photos.lan:2283"
+        assert str(immich.calls[-1].url).startswith("http://photos.lan:2283/api/users/me")
+        assert "photos.lan" in c.app.state.immich.allow
+
+
+def test_a_bad_linked_address_is_ignored_not_fatal(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path, api_key="test-key", hub_secret=SECRET,
+        static_dir=tmp_path / "no-static", immich_url="http://localhost:2283",
+    )  # fmt: skip
+    with TestClient(create_app(settings)) as c:
+        alex = person(c, "alex", "admin")
+        assert c.get("/api/immich", headers=alex).json()["linked"] is False
+        r = c.put("/api/immich", json={"api_key": KEY}, headers=alex)
+        assert r.status_code == 400 and "address" in r.json()["detail"]
 
 
 def test_redirects_are_not_followed(client, immich):

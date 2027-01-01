@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     api_key: str | None = None
     hub_secret: str | None = None
     directory_allow_hosts: str = ""
+    immich_url: str | None = None
 
     static_dir: Path = Path("/app/static")
 

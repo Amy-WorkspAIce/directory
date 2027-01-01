@@ -40,6 +40,7 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
       return "";
     }
   };
+  const linked = !!status?.linked;
   const blockedHost = problem.includes("inside your network") ? hostOf(url) : "";
 
   const connect = async () => {
@@ -108,23 +109,32 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
               className="immich-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (url.trim() && key.trim()) void connect();
+                if ((linked || url.trim()) && key.trim()) void connect();
               }}
             >
               <ol className="small steps">
                 <li>In Immich, open your picture (top right) → <strong>Account Settings</strong> → <strong>API Keys</strong> → <strong>New API Key</strong>.</li>
                 <li>Name it "Directory". If it asks for permissions, tick <strong>person.read</strong>, <strong>album.read</strong>, <strong>asset.read</strong> and <strong>asset.view</strong> (or all).</li>
-                <li>Paste the key and the address you open Immich at below.</li>
+                <li>{linked ? "Paste the key below." : "Paste the key and the address you open Immich at below."}</li>
               </ol>
-              <label>
-                <span className="label">Immich address</span>
-                <input placeholder="http://192.168.1.10:2283" value={url} onChange={(e) => setUrl(e.target.value)} />
-              </label>
+              {linked ? (
+                <p className="small muted">
+                  Your admin linked Immich at <a href={status?.linked_url} target="_blank" rel="noreferrer">{status?.linked_url}</a>.
+                </p>
+              ) : (
+                <label>
+                  <span className="label">Immich address</span>
+                  <input placeholder="http://192.168.1.10:2283" value={url} onChange={(e) => setUrl(e.target.value)} />
+                  <span className="small muted">
+                    Not localhost: that's Directory's own container. {status?.can_allow ? "You can also link Immich once for everyone in the Admin Dashboard (Settings → Linked services)." : ""}
+                  </span>
+                </label>
+              )}
               <label>
                 <span className="label">API key</span>
                 <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
               </label>
-              <button className="primary" type="submit" disabled={busy || !url.trim() || !key.trim()}>
+              <button className="primary" type="submit" disabled={busy || (!linked && !url.trim()) || !key.trim()}>
                 {busy ? "Checking…" : "Connect"}
               </button>
               {problem && <p className="error">{problem}</p>}
@@ -137,14 +147,15 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
           )
         )}
       </section>
-      {status?.can_allow && (
+      {status?.can_allow && !linked && (
         <section className="card">
           <h2>
             <Icon name="lock" /> Hosts inside your network (admins)
           </h2>
           <p className="muted small">
-            Directory only reaches addresses on the internet, unless they're listed here. Add the host of a home Immich (for example <code>192.168.1.10</code>{" "}
-            or <code>nas.local</code>) so people can connect it. Comma-separated.
+            Directory only reaches addresses on the internet, unless they're listed here. Easier: link Immich once in the Admin Dashboard (Settings →
+            Linked services), which allows its address for you. Or add the host of a home Immich here (for example <code>192.168.1.10</code> or{" "}
+            <code>nas.local</code>). Comma-separated.
           </p>
           <form
             className="immich-form"
