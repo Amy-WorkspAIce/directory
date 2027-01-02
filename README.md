@@ -59,7 +59,10 @@ your username and that app password. Never your hub password.
   Directory uses your own key, which stays on the server and is never shown again.
   Amy can find someone's newest photos and link a contact to their Immich face by name, and other
   apps (Brain) ask Directory for a contact's face (`GET /api/contacts/{id}/face`) rather than
-  holding your Immich key.
+  holding your Immich key. Brain also asks who the people in your photos are (AMY-279), through
+  `GET /api/immich/people?unnamed=true` (faces nobody named yet too) and
+  `GET /api/immich/people/{id}/summary` (how many of your photos they're in, and some albums);
+  albums carry their start and end dates.
 - **Names in parts** (v0.10): first, middle and last name, prefix ("Dr."), suffix ("Jr."),
   how to say each, and any number of nicknames and previous names (maiden, birth, former),
   each shared or private like other details. The display name follows the parts until you

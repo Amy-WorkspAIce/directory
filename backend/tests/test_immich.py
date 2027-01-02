@@ -51,12 +51,15 @@ class FakeImmich:
         if path == f"/api/people/{LAUREN}":
             return httpx.Response(200, json={"id": LAUREN, "name": "Lauren",
                                              "birthDate": "1990-04-12"})  # fmt: skip
+        if path == f"/api/people/{LAUREN}/statistics":
+            return httpx.Response(200, json={"assets": 42})
         if path == f"/api/people/{LAUREN}/thumbnail":
             return httpx.Response(200, content=jpeg((200, 50, 50), (250, 250)),
                                   headers={"content-type": "image/jpeg"})  # fmt: skip
         if path == "/api/albums":
             return httpx.Response(200, json=[{"id": ALBUM, "albumName": "Lauren's wedding",
-                                              "assetCount": 2}])  # fmt: skip
+                                              "assetCount": 2, "startDate": "2024-06-01T10:00:00",
+                                              "endDate": "2024-06-02T10:00:00"}])  # fmt: skip
         if path == f"/api/albums/{ALBUM}":
             return httpx.Response(200, json={"id": ALBUM, "albumName": "Lauren's wedding",
                 "assets": [
@@ -411,3 +414,22 @@ def test_a_broken_address_is_a_message_never_a_server_error(client):
     immich.linked_error = "Immich's address: That address isn't valid"
     r = client.get("/api/immich/albums?q=wedding", headers=alex)
     assert r.status_code == 502 and "Linked services" in r.json()["detail"]
+
+
+def test_brain_can_list_unnamed_faces_and_ask_how_many_photos_someone_is_in(client, immich):
+    """Brain asks who people in your photos are (AMY-279): it needs the faces nobody named and
+    how many photos, and which albums, each one is in."""
+    me = person(client, "alex", "admin")
+    assert connect(client, me).status_code == 200
+    named = client.get("/api/immich/people", headers=me).json()
+    assert [p["name"] for p in named] == ["Lauren", "Laurence Fox"]
+    everyone = client.get("/api/immich/people?unnamed=true", headers=me).json()
+    assert [p["name"] for p in everyone] == ["Lauren", "Laurence Fox", ""]
+    assert everyone[2]["id"] == "66666666-6666-6666-6666-666666666666"
+    s = client.get(f"/api/immich/people/{LAUREN}/summary", headers=me).json()
+    assert s["photos"] == 42 and s["name"] == "Lauren"
+    assert [a["name"] for a in s["albums"]] == ["Lauren's wedding"]
+    assert s["first_taken"] == "2024-06-01T10:00:00"
+    albums = client.get("/api/immich/albums", headers=me).json()
+    assert albums[0]["start_date"] == "2024-06-01T10:00:00"
+    assert client.get("/api/immich/people/not-an-id/summary", headers=me).status_code == 404

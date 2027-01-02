@@ -335,30 +335,84 @@ class Immich:
             return ""
         return f"{self.base(row)}/{PAGES[kind]}/{ref}"
 
-    async def people(self, owner: str, q: str = "") -> list[dict]:
-        """Named people Immich recognised, best match for ``q`` first."""
+    async def people(self, owner: str, q: str = "", unnamed: bool = False) -> list[dict]:
+        """Named people Immich recognised, best match for ``q`` first. ``unnamed`` also lists
+        the faces nobody named yet, in Immich's own order (most photos first), after the named
+        ones: Brain asks who they are (AMY-279)."""
         found: list[dict] = []
+        faces: list[dict] = []
         for page in range(1, 21):
             data = await self._json(
                 owner, "GET", "/api/people",
                 params={"withHidden": "false", "page": page, "size": 500},
             )  # fmt: skip
             batch = data.get("people", []) if isinstance(data, dict) else []
-            found += [p for p in batch if isinstance(p, dict) and (p.get("name") or "").strip()]
+            for p in batch:
+                if not isinstance(p, dict) or not ID.match(str(p.get("id", ""))):
+                    continue
+                (found if (p.get("name") or "").strip() else faces).append(p)
             if not (isinstance(data, dict) and data.get("hasNextPage")):
                 break
-        return rank(
+        named = rank(
             [{"id": p["id"], "name": p["name"].strip(), "birth_date": p.get("birthDate") or None,
               "open_url": self.open_url(owner, "person", p["id"])} for p in found],
             q,
         )  # fmt: skip
+        if not unnamed or fold(q):
+            return named
+        return named + [
+            {"id": p["id"], "name": "", "birth_date": p.get("birthDate") or None,
+             "open_url": self.open_url(owner, "person", p["id"])}
+            for p in faces
+        ]  # fmt: skip
+
+    async def summary(self, owner: str, ref: str, sample: int = 8) -> dict:
+        """How many photos a person (named or not) is in, and some of the albums they're in:
+        a few of their photos, spread over the years, are looked up in Immich's albums."""
+        ref = checked_id(ref)
+        p = await self._json(owner, "GET", f"/api/people/{ref}")
+        stats = await self._json(owner, "GET", f"/api/people/{ref}/statistics")
+        count = int((stats or {}).get("assets") or 0) if isinstance(stats, dict) else 0
+        data = await self._json(
+            owner, "POST", "/api/search/metadata",
+            json={"personIds": [ref], "size": 250, "page": 1, "order": "desc",
+                  "type": "IMAGE", "withDeleted": False},
+        )  # fmt: skip
+        items = [
+            a for a in (((data or {}).get("assets") or {}).get("items") or [])
+            if isinstance(a, dict) and ID.match(str(a.get("id", "")))
+        ]  # fmt: skip
+        step = max(1, len(items) // max(1, sample))
+        picked = items[::step][:sample]
+        albums: dict[str, dict] = {}
+        for a in picked:
+            got = await self._json(owner, "GET", "/api/albums", params={"assetId": a["id"]})
+            for al in got if isinstance(got, list) else []:
+                if isinstance(al, dict) and ID.match(str(al.get("id", ""))):
+                    albums.setdefault(al["id"], {
+                        "id": al["id"], "name": (al.get("albumName") or "").strip() or "Untitled",
+                        "start_date": al.get("startDate") or None,
+                    })  # fmt: skip
+        taken = sorted(
+            (a.get("localDateTime") or a.get("fileCreatedAt") or "") for a in items
+        )  # fmt: skip
+        return {
+            "id": ref,
+            "name": (p.get("name") or "").strip() if isinstance(p, dict) else "",
+            "photos": max(count, len(items)),
+            "albums": sorted(albums.values(), key=lambda al: al["start_date"] or "", reverse=True),
+            "first_taken": next((t for t in taken if t), None),
+            "last_taken": taken[-1] if taken and taken[-1] else None,
+        }
 
     async def albums(self, owner: str, q: str = "") -> list[dict]:
         data = await self._json(owner, "GET", "/api/albums")
         albums = [a for a in data if isinstance(a, dict)] if isinstance(data, list) else []
         return rank(
             [{"id": a["id"], "name": (a.get("albumName") or "").strip() or "Untitled",
-              "count": a.get("assetCount", 0), "open_url": self.open_url(owner, "album", a["id"])}
+              "count": a.get("assetCount", 0), "open_url": self.open_url(owner, "album", a["id"]),
+              "start_date": a.get("startDate") or None, "end_date": a.get("endDate") or None,
+              "description": (a.get("description") or "").strip()[:500]}
              for a in albums],
             q,
         )  # fmt: skip

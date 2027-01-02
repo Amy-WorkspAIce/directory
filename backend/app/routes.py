@@ -389,10 +389,20 @@ async def immich_disconnect(request: Request) -> Response:
 
 
 @router.get("/immich/people")
-async def immich_people(request: Request, q: str = "", limit: int = 30) -> list[dict]:
+async def immich_people(
+    request: Request, q: str = "", limit: int = 30, unnamed: bool = False
+) -> list[dict]:
+    """People in my Immich; ``unnamed`` also lists faces nobody has named yet."""
     owner = _run(_dir(request).mine)
-    found = await _irun(_immich(request).people(owner, q))
-    return found[: max(1, min(limit, 200))]
+    found = await _irun(_immich(request).people(owner, q, unnamed))
+    return found[: max(1, min(limit, 500))]
+
+
+@router.get("/immich/people/{person_id}/summary")
+async def immich_person_summary(request: Request, person_id: str) -> dict:
+    """How many of my photos a person (named or not) is in, and some albums they're in."""
+    owner = _run(_dir(request).mine)
+    return await _irun(_immich(request).summary(owner, person_id))
 
 
 @router.get("/immich/albums")
