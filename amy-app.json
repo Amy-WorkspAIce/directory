@@ -60,5 +60,9 @@
       },
       "why": "Faces and photos on contacts"
     }
+  },
+  "dav": {
+    "kind": "carddav",
+    "path": "/dav/"
   }
 }

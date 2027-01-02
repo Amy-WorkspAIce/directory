@@ -24,7 +24,7 @@ from app import __version__, routes, tools
 from app.config import Settings, get_settings
 from app.dav import DirectoryDav
 from app.db import Database
-from app.directory import Directory
+from app.directory import OWNER, Directory
 from app.immich import Immich
 from app.inbox import DirectoryInbox
 from app.scopes import SCOPES
@@ -82,7 +82,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     )
     app.include_router(routes.public)
-    app.include_router(app.state.people.router(on_deleted=_on_deleted(app)))
+    app.state.dav = DavStore(settings.data_dir / "dav.db")
+    app.include_router(
+        app.state.people.router(
+            on_deleted=_on_deleted(app),
+            databases=[settings.data_dir / "directory.db", settings.data_dir / "immich.db"],
+            dav=app.state.dav,
+            owner_alias=OWNER,
+        )
+    )
     app.include_router(routes.router)
     app.include_router(app.state.inbox.notices.router(require_api_key, app.state.inbox.whoami))
     app.include_router(search_router("Directory", finder(app.state.directory), require_api_key))
@@ -92,7 +100,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     require_api_key))  # fmt: skip
     app.include_router(app.state.hub_accounts.router(require_api_key))
     app.include_router(routes.mcp)
-    app.state.dav = DavStore(settings.data_dir / "dav.db")
     app.include_router(
         dav_router(
             DirectoryDav(app.state.directory, identity),
