@@ -1,12 +1,16 @@
 """Application entrypoint: ``uvicorn app.main:create_app --factory``."""
 
+import asyncio
+import contextlib
 import json
 import logging
+from contextlib import asynccontextmanager
 
 from amy_common.backup import apply_pending_restore, backup_router, sqlite_export
 from amy_common.dav import DavStore, dav_router
 from amy_common.hub_accounts import HubAccounts
 from amy_common.mcp import McpServer
+from amy_common.notify import Courier
 from amy_common.people import People
 from amy_common.search import search_router
 from fastapi import FastAPI, HTTPException
@@ -20,6 +24,7 @@ from app.dav import DirectoryDav
 from app.db import Database
 from app.directory import Directory
 from app.immich import Immich
+from app.inbox import DirectoryInbox
 from app.scopes import SCOPES
 from app.search_api import finder
 from app.security import load_or_create_api_key, require_api_key
@@ -30,7 +35,16 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     apply_pending_restore(settings.data_dir)
-    app = FastAPI(title="Directory", version=__version__)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        scan = asyncio.create_task(app.state.inbox.run())
+        yield
+        scan.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await scan
+
+    app = FastAPI(title="Directory", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.api_key = load_or_create_api_key(settings)
     app.state.hub_accounts = HubAccounts(
@@ -46,6 +60,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.hub_accounts.sponsor_of,
     )
     app.state.directory.backfill_thumbs()
+    app.state.inbox = DirectoryInbox(app.state.directory, identity, settings.data_dir,
+                                     Courier.from_env(identity))  # fmt: skip
     app.state.immich = Immich(
         settings.data_dir / "immich.db", settings.allow_hosts(), settings.immich_url
     )
@@ -64,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes.public)
     app.include_router(app.state.people.router(on_deleted=_on_deleted(app)))
     app.include_router(routes.router)
+    app.include_router(app.state.inbox.notices.router(require_api_key, app.state.inbox.whoami))
     app.include_router(search_router("Directory", finder(app.state.directory), require_api_key))
     app.include_router(app.state.hub_accounts.router(require_api_key))
     app.include_router(routes.mcp)

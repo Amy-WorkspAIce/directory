@@ -12,6 +12,7 @@
   "mcp": "/mcp",
   "search": "/api/search",
   "myday": "/api/my-day",
+  "notifications": "/api/inbox",
   "provides": {
     "directory": {
       "key_env": "AMY_API_KEY"

@@ -93,6 +93,7 @@ your username and that app password. Never your hub password.
   Brain uses the main key with `X-Amy-As: <username>` to keep each person's contact details in
   their own contacts.
 - **Home**: its one search box finds your contacts (and public ones) with their photo or Immich face, and My day shows this week's birthdays, served by Directory itself (`/api/my-day`). Pictures for lists come from `/api/contacts/{id}/face/small`.
+- **Notifications** (AMY-261): once an hour, today's birthdays and a few possible duplicates to review land in Home's one inbox (`/api/inbox`); a duplicate can be marked "Not the same" there, and one merged or dismissed here is done there too. Pushes follow each person's one setting in Home → Notifications; duplicates are less urgent, so they wait for the daily digest by default.
 - When an account is deleted in the hub, its contacts and card go too.
 
 ## Install
