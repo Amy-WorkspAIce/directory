@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from amy_common.fetch import Allow, FetchError, safe_fetch
+from amy_common.fetch import Allow, FetchError, clean_address, safe_fetch
 
 log = logging.getLogger(__name__)
 SECONDS = 10
@@ -91,9 +91,10 @@ LOCAL_HINT = (
 def clean_url(url: str) -> str:
     """The Immich address as its base (``https://photos.example.com``), whatever page of Immich
     was pasted."""
-    url = url.strip()
-    if "://" not in url:
-        url = "http://" + url
+    try:
+        url = clean_address(url)
+    except FetchError as exc:
+        raise ImmichError(f"Immich's address: {exc}") from None
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ImmichError("Immich's address starts with http:// or https://.")
@@ -138,11 +139,13 @@ class Immich:
         self.path = path
         self.env_allow = allow
         self.linked_url: str | None = None
+        self.linked_error: str | None = None
         if linked_url:
             try:
                 self.linked_url = clean_url(linked_url)
             except ImmichError as exc:
-                log.warning("Ignoring the linked Immich address: %s", exc)
+                self.linked_error = str(exc)
+                log.warning("The linked Immich address isn't usable: %s", exc)
         self.transport: httpx.AsyncBaseTransport | None = None
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
@@ -233,8 +236,21 @@ class Immich:
         if json is not None:
             content = dumps(json).encode()
             headers["Content-Type"] = "application/json"
-        url = str(httpx.URL(base + path, params=params))
-        host = urlsplit(base).hostname or base
+        if self.linked_error:
+            raise ImmichError(
+                f"The Immich address linked in the Admin Dashboard can't be used ("
+                f"{self.linked_error}). An admin can fix it under Settings → Linked services.",
+                502,
+            )
+        try:
+            url = str(httpx.URL(base + path, params=params))
+            host = urlsplit(base).hostname or base
+        except (httpx.InvalidURL, ValueError) as exc:
+            raise ImmichError(
+                f"Immich's address isn't valid ({base}). Connect again with the address you "
+                "open Immich at, such as http://192.168.1.10:2283.",
+                502,
+            ) from exc
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=SECONDS) as http:
                 resp = await safe_fetch(url, http=http, allow=Allow.parse(self.allow),

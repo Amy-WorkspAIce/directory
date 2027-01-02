@@ -383,3 +383,31 @@ def test_an_immich_name_that_rebinds_to_the_network_is_never_reached(client, mon
     with pytest.raises(ImmichError, match="inside your network"):
         asyncio.run(immich._call("https://photos.example", "k", "GET", "/api/users/me"))
     assert len(seen) == 1
+
+
+def test_a_linked_address_with_a_trailing_dot_still_works(tmp_path, immich):
+    settings = Settings(
+        data_dir=tmp_path, api_key="test-key", hub_secret=SECRET,
+        static_dir=tmp_path / "no-static", immich_url="http://photos.lan:2283.",
+    )  # fmt: skip
+    with TestClient(create_app(settings)) as c:
+        c.app.state.immich.transport = httpx.MockTransport(immich)
+        alex = person(c, "alex", "admin")
+        assert c.get("/api/immich", headers=alex).json()["linked_url"] == "http://photos.lan:2283"
+        assert c.put("/api/immich", json={"api_key": KEY}, headers=alex).status_code == 200
+        albums = c.get("/api/immich/albums?q=wedding", headers=alex)
+        assert albums.status_code == 200 and albums.json()[0]["name"] == "Lauren's wedding"
+
+
+def test_a_broken_address_is_a_message_never_a_server_error(client):
+    alex = person(client, "alex", "admin")
+    connect(client, alex)
+    immich = client.app.state.immich
+    with immich.connect() as db:
+        db.execute("UPDATE immich SET url = 'http://immich.test:2283.'")
+    for path in ("/api/immich/albums?q=wedding", "/api/immich/people?q=lauren"):
+        r = client.get(path, headers=alex)
+        assert r.status_code == 502 and "address isn't valid" in r.json()["detail"], r.text
+    immich.linked_error = "Immich's address: That address isn't valid"
+    r = client.get("/api/immich/albums?q=wedding", headers=alex)
+    assert r.status_code == 502 and "Linked services" in r.json()["detail"]

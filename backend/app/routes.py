@@ -4,6 +4,8 @@ import base64
 import binascii
 from typing import Literal
 
+import httpx
+from amy_common.fetch import FetchError
 from amy_common.identity import current
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -318,10 +320,16 @@ def _immich(request: Request) -> Immich:
 
 
 async def _irun(coro):
+    """Run an Immich call: anything that goes wrong reaching Immich is a message to show,
+    never a server error (AMY-258)."""
     try:
         return await coro
     except (ImmichError, DirectoryError) as exc:
         raise HTTPException(exc.status, str(exc)) from exc
+    except FetchError as exc:
+        raise HTTPException(502, f"Couldn't reach Immich: {exc}") from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise HTTPException(502, f"Couldn't reach Immich ({type(exc).__name__}).") from exc
 
 
 def _picture(raw: bytes, media: str) -> Response:
