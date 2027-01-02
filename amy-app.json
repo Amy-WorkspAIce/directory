@@ -11,6 +11,7 @@
   "key_env": "AMY_API_KEY",
   "mcp": "/mcp",
   "search": "/api/search",
+  "create": {"path": "/api/create", "kinds": [{"kind": "contact", "label": "Contact", "icon": "user"}]},
   "myday": "/api/my-day",
   "notifications": "/api/inbox",
   "activity": "/api/suite/activity",

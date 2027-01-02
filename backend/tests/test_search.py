@@ -72,3 +72,18 @@ def test_search_respects_private_and_public(client):
     assert pat["title"] == "Pat Public" and "0100" not in pat["snippet"]
     assert "Acme" in pat["snippet"] and "sam@example.com" in pat["snippet"]
     assert search(jo, "") == []
+
+
+def test_new_menu_makes_a_private_contact(client):
+    kim, jo = person(client, "kim"), person(client, "jo")
+    assert client.get("/api/create", headers=kim).json() == {"kinds": ["contact"]}
+    r = client.post(
+        "/api/create/contact", headers=kim, json={"title": "Ada Lovelace", "text": "Met at PyCon"}
+    )
+    assert r.status_code == 201, r.text
+    made = r.json()
+    assert made["open"] == f"/c/{made['id']}" and made["title"] == "Ada Lovelace"
+    c = client.get(f"/api/contacts/{made['id']}", headers=kim).json()
+    assert c["notes"] == "Met at PyCon" and c["visibility"] == "private"
+    assert client.get(f"/api/contacts/{made['id']}", headers=jo).status_code in (403, 404)
+    assert client.post("/api/create/event", headers=kim, json={}).status_code == 404

@@ -5,6 +5,7 @@ import binascii
 from typing import Literal
 
 import httpx
+from amy_common.create import CreateIn, created
 from amy_common.fetch import FetchError
 from amy_common.identity import current
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -118,6 +119,23 @@ async def directory_contact(request: Request, contact_id: str) -> dict:
 @router.post("/contacts", status_code=201)
 async def create(request: Request, body: ContactIn) -> dict:
     return _run(_dir(request).create, body.model_dump())
+
+
+@router.get("/create")
+async def create_kinds() -> dict:
+    """What Home's New menu can make here (AMY-267, ``amy_common.create``)."""
+    return {"kinds": ["contact"]}
+
+
+@router.post("/create/{kind}", status_code=201)
+async def create_from_home(request: Request, kind: str, body: CreateIn) -> dict:
+    """A private contact made from Home's New menu (``title`` is the name, ``text`` notes),
+    opened right on its card."""
+    if kind != "contact":
+        raise HTTPException(404, f"Directory can't make a {kind} from Home.")
+    data = ContactIn(name=body.title or "New contact", notes=body.text).model_dump()
+    c = _run(_dir(request).create, data)
+    return created({"id": c["id"], "title": c.get("name") or "", "open": f"/c/{c['id']}"})
 
 
 @router.get("/contacts/removed")
