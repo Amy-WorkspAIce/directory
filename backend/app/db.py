@@ -28,6 +28,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from amy_common.activity import add_ripple_columns, ripple_fields
+
 from app.names import COLUMNS as NAME_COLUMNS
 
 SCHEMA = """
@@ -124,6 +126,7 @@ class Database:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            add_ripple_columns(db)
             have = {r[1] for r in db.execute("PRAGMA table_info(contacts)")}
             for col, kind in (
                 ("linked", "TEXT"),
@@ -236,6 +239,7 @@ class Database:
                     "before": json.dumps(before),
                     "at": now(),
                     "undone": 0,
+                    **ripple_fields(),
                 },
             )
             db.execute(

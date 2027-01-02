@@ -13,6 +13,8 @@
   "search": "/api/search",
   "myday": "/api/my-day",
   "notifications": "/api/inbox",
+  "activity": "/api/suite/activity",
+  "trash": "/api/suite/trash",
   "provides": {
     "directory": {
       "key_env": "AMY_API_KEY"

@@ -6,6 +6,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 
+from amy_common.activity import RippleMiddleware, activity_router
 from amy_common.backup import apply_pending_restore, backup_router, sqlite_export
 from amy_common.dav import DavStore, dav_router
 from amy_common.hub_accounts import HubAccounts
@@ -13,6 +14,7 @@ from amy_common.mcp import McpServer
 from amy_common.notify import Courier
 from amy_common.people import People
 from amy_common.search import search_router
+from amy_common.trash import trash_router
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
@@ -28,6 +30,7 @@ from app.inbox import DirectoryInbox
 from app.scopes import SCOPES
 from app.search_api import finder
 from app.security import load_or_create_api_key, require_api_key
+from app.suite_api import activity_source, trash_source
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -72,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )  # fmt: skip
 
     app.add_middleware(GZipMiddleware, minimum_size=2048)
+    app.add_middleware(RippleMiddleware)
     app.include_router(
         backup_router(
             settings.data_dir, "directory", __version__, exporter=_exporter(app.state.directory)
@@ -82,6 +86,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes.router)
     app.include_router(app.state.inbox.notices.router(require_api_key, app.state.inbox.whoami))
     app.include_router(search_router("Directory", finder(app.state.directory), require_api_key))
+    app.include_router(activity_router("directory", *activity_source(app.state.directory),
+                                       require_api_key))  # fmt: skip
+    app.include_router(trash_router("directory", *trash_source(app.state.directory),
+                                    require_api_key))  # fmt: skip
     app.include_router(app.state.hub_accounts.router(require_api_key))
     app.include_router(routes.mcp)
     app.state.dav = DavStore(settings.data_dir / "dav.db")
